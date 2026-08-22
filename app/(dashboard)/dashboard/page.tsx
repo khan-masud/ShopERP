@@ -1,12 +1,15 @@
+import Link from "next/link";
 import type { RowDataPacket } from "mysql2/promise";
+import { AlertTriangle, ArrowRight, Package, ShoppingBag, Users } from "lucide-react";
 import { DashboardShortcuts } from "@/components/dashboard/DashboardShortcuts";
 import { StockWarnings } from "@/components/dashboard/StockWarnings";
+import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { StatCard } from "@/components/ui/StatCard";
 import { dbQuery } from "@/lib/server/db";
 import { assertPermission } from "@/lib/server/permissions";
 import { requireUserForPage } from "@/lib/server/require-user";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, formatTaka } from "@/lib/utils";
 
 interface NumberRow extends RowDataPacket {
   value: string | number;
@@ -16,6 +19,7 @@ interface RecentSaleRow extends RowDataPacket {
   id: number;
   customer_name: string | null;
   customer_phone: string;
+  total: string;
   due: string;
   created_at: Date;
   item_count: number;
@@ -134,6 +138,35 @@ function getVelocityRisk(stock: number, minStock: number, daysToStockout: number
   return "safe";
 }
 
+function velocityRiskBadge(risk: VelocityRisk) {
+  if (risk === "critical") {
+    return (
+      <Badge variant="danger" size="sm" dot>
+        Critical
+      </Badge>
+    );
+  }
+  if (risk === "high") {
+    return (
+      <Badge variant="warning" size="sm" dot>
+        High Risk
+      </Badge>
+    );
+  }
+  if (risk === "medium") {
+    return (
+      <Badge variant="info" size="sm">
+        Moderate
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="success" size="sm">
+      Stable
+    </Badge>
+  );
+}
+
 function velocityRiskClass(risk: VelocityRisk) {
   if (risk === "critical") {
     return "bg-red-100 text-red-700";
@@ -212,6 +245,7 @@ async function getDashboardData(): Promise<DashboardData> {
         `SELECT COUNT(*) AS value
          FROM products
          WHERE is_active = 1
+           AND stock > 0
            AND stock <= min_stock`,
       ),
       dbQuery<NumberRow[]>(
@@ -256,6 +290,7 @@ async function getDashboardData(): Promise<DashboardData> {
         `SELECT id, name, sku, stock, min_stock
          FROM products
          WHERE is_active = 1
+           AND stock > 0
            AND stock <= min_stock
          ORDER BY stock ASC, min_stock DESC, name ASC
          LIMIT 12`,
@@ -439,287 +474,188 @@ export default async function DashboardPage() {
         />
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard title="Today Sales Count" value={String(data.todaySalesCount)} accent="blue" />
-        <StatCard title="Active Products" value={String(data.activeProductsCount)} accent="green" />
-        <StatCard title="Active Customers" value={String(data.activeCustomersCount)} accent="blue" />
-        <StatCard title="Low Stock Items" value={String(data.lowStockCount)} accent="red" />
-        <StatCard title="Out Of Stock" value={String(data.outOfStockCount)} accent="red" />
-        <StatCard title="Sales With Due" value={String(data.dueSalesCount)} accent="orange" />
-        <StatCard title="New Customers (30d)" value={String(data.newCustomers30dCount)} accent="green" />
-        <StatCard title="Refund Events (30d)" value={String(data.refundSummary.refundCount)} accent="orange" />
+      {/* KPI Stats Grid */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          title="Today Invoices"
+          value={String(data.todaySalesCount)}
+          icon={<ShoppingBag size={16} />}
+          accent="blue"
+          helperText="Completed counter checkouts"
+        />
+        <StatCard
+          title="Active Products"
+          value={String(data.activeProductsCount)}
+          icon={<Package size={16} />}
+          accent="emerald"
+          helperText="In active retail catalog"
+        />
+        <StatCard
+          title="Registered Clients"
+          value={String(data.activeCustomersCount)}
+          icon={<Users size={16} />}
+          accent="purple"
+          helperText={`+${data.newCustomers30dCount} new in 30d`}
+        />
+        <StatCard
+          title="Inventory Risks"
+          value={String(data.lowStockCount + data.outOfStockCount)}
+          icon={<AlertTriangle size={16} />}
+          accent="rose"
+          helperText={`${data.outOfStockCount} out of stock, ${data.lowStockCount} low`}
+        />
       </div>
 
-      <Card className="p-4">
-        <h3 className="text-sm font-semibold text-slate-900">Quick Shortcuts</h3>
-        <p className="mt-1 text-xs text-slate-500">
-          Fast actions for day-to-day operations from dashboard.
-        </p>
-        <div className="mt-4">
-          <DashboardShortcuts />
-        </div>
-      </Card>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card className="overflow-hidden">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">Recent Sales</h3>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-3 py-2 text-left">Sale</th>
-                  <th className="px-3 py-2 text-left">Customer</th>
-                  <th className="px-3 py-2 text-right">Lines / Qty</th>
-                  <th className="px-3 py-2 text-left">Due Status</th>
-                  <th className="px-3 py-2 text-left">Time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.recentSales.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-6 text-center text-slate-500" colSpan={5}>
-                      No sales yet.
-                    </td>
-                  </tr>
-                ) : (
-                  data.recentSales.map((sale) => (
-                    <tr key={sale.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2 font-medium text-slate-900">#{sale.id}</td>
-                      <td className="px-3 py-2 text-slate-700">
-                        <p>{sale.customer_name || "Walk-in"}</p>
-                        <p className="text-xs text-slate-500">{sale.customer_phone}</p>
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-slate-700">
-                        {sale.item_count} / {sale.total_quantity}
-                      </td>
-                      <td className="px-3 py-2">
-                        {toNumber(sale.due) > 0 ? (
-                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                            Due Pending
-                          </span>
-                        ) : (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                            Cleared
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-xs text-slate-500">{formatDateTime(sale.created_at)}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-
-        <Card className="overflow-hidden">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">Low Stock Watchlist</h3>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-3 py-2 text-left">Product</th>
-                  <th className="px-3 py-2 text-left">SKU</th>
-                  <th className="px-3 py-2 text-right">Stock</th>
-                  <th className="px-3 py-2 text-right">Min</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.lowStockProducts.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-6 text-center text-slate-500" colSpan={4}>
-                      No low stock item right now.
-                    </td>
-                  </tr>
-                ) : (
-                  data.lowStockProducts.map((item) => (
-                    <tr key={item.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2 text-slate-700">{item.name}</td>
-                      <td className="px-3 py-2 text-xs text-slate-500">{item.sku}</td>
-                      <td
-                        className={
-                          item.stock <= 0
-                            ? "px-3 py-2 text-right tabular-nums text-red-700"
-                            : "px-3 py-2 text-right tabular-nums text-amber-700"
-                        }
-                      >
-                        {item.stock}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-slate-700">{item.min_stock}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+      {/* Quick Launchpad Shortcuts */}
+      <div className="space-y-2">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Quick Actions
+        </h3>
+        <DashboardShortcuts />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card className="overflow-hidden">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">Product Velocity Snapshot (30 Days)</h3>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-3 py-2 text-left">Product</th>
-                  <th className="px-3 py-2 text-right">Sold 30d</th>
-                  <th className="px-3 py-2 text-right">Stock</th>
-                  <th className="px-3 py-2 text-right">Stockout ETA</th>
-                  <th className="px-3 py-2 text-right">Risk</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.productVelocity.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-6 text-center text-slate-500" colSpan={5}>
-                      No product velocity data yet.
-                    </td>
-                  </tr>
-                ) : (
-                  data.productVelocity.map((item) => (
-                    <tr key={item.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2 text-slate-700">{item.name}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{item.qty30d}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{item.stock}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {item.daysToStockout === null ? "No trend" : `${item.daysToStockout.toFixed(1)}d`}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${velocityRiskClass(item.risk)}`}>
-                          {item.risk}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-
-        <Card className="overflow-hidden">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">Customer Activity (30 Days)</h3>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-3 py-2 text-left">Customer</th>
-                  <th className="px-3 py-2 text-right">Sales</th>
-                  <th className="px-3 py-2 text-right">Units</th>
-                  <th className="px-3 py-2 text-left">Last Sale</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.customerPulse.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-6 text-center text-slate-500" colSpan={4}>
-                      No customer activity yet.
-                    </td>
-                  </tr>
-                ) : (
-                  data.customerPulse.map((customer) => (
-                    <tr key={customer.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2 text-slate-700">
-                        <p>{customer.name || "Unnamed"}</p>
-                        <p className="text-xs text-slate-500">{customer.phone}</p>
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums">{customer.sale_count}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{toNumber(customer.qty_total)}</td>
-                      <td className="px-3 py-2 text-xs text-slate-500">
-                        {customer.last_sale_at ? formatDateTime(customer.last_sale_at) : "-"}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      </div>
-
-      <div>
-        <Card className="overflow-hidden">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">Refund Activity (30 Days)</h3>
-          </div>
-
-          {!data.refundModuleReady ? (
-            <div className="px-4 py-5 text-sm text-amber-700">
-              Refund module not ready yet. Apply latest migration to enable refund analytics.
+      {/* 2-Column Main Data Stream */}
+      <div className="grid gap-6 xl:grid-cols-12">
+        {/* Recent Transactions (7 cols) */}
+        <div className="space-y-3 xl:col-span-7">
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-100 p-4">
+              <div>
+                <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+                  Recent Transactions
+                </h3>
+                <p className="text-xs text-slate-500">Latest sales orders and counter checkouts</p>
+              </div>
+              <Link
+                href="/sales"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
+              >
+                View All
+                <ArrowRight size={13} />
+              </Link>
             </div>
-          ) : (
-            <>
-              <div className="grid gap-3 border-b border-slate-200 px-4 py-3 sm:grid-cols-3">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Refund Events</p>
-                  <p className="mt-1 text-lg font-semibold text-slate-900 tabular-nums">
-                    {data.refundSummary.refundCount}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sales Affected</p>
-                  <p className="mt-1 text-lg font-semibold text-slate-900 tabular-nums">
-                    {data.refundSummary.salesAffected}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Units Refunded</p>
-                  <p className="mt-1 text-lg font-semibold text-slate-900 tabular-nums">
-                    {data.refundSummary.unitsRefunded}
-                  </p>
-                </div>
-              </div>
 
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                  <tr>
+                    <th className="p-3 text-left">Invoice</th>
+                    <th className="p-3 text-left">Customer</th>
+                    <th className="p-3 text-right">Total</th>
+                    <th className="p-3 text-right">Status</th>
+                    <th className="p-3 text-right">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.recentSales.length === 0 ? (
                     <tr>
-                      <th className="px-3 py-2 text-left">Refund</th>
-                      <th className="px-3 py-2 text-left">Sale</th>
-                      <th className="px-3 py-2 text-right">Items / Units</th>
-                      <th className="px-3 py-2 text-left">By</th>
-                      <th className="px-3 py-2 text-left">Time</th>
+                      <td colSpan={5} className="p-8 text-center text-slate-400">
+                        No transactions recorded yet.
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {data.refundActivities.length === 0 ? (
-                      <tr>
-                        <td className="px-3 py-6 text-center text-slate-500" colSpan={5}>
-                          No refund activity in the last 30 days.
-                        </td>
-                      </tr>
-                    ) : (
-                      data.refundActivities.map((refund) => (
-                        <tr key={refund.id} className="border-t border-slate-100">
-                          <td className="px-3 py-2 text-xs font-medium text-slate-700">{refund.id.slice(0, 8)}</td>
-                          <td className="px-3 py-2 text-slate-700">#{refund.sale_id}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {refund.item_count} / {toNumber(refund.units_refunded)}
+                  ) : (
+                    data.recentSales.map((sale) => {
+                      const hasDue = Number(sale.due) > 0;
+                      return (
+                        <tr key={sale.id} className="hover:bg-slate-50/60 transition-colors">
+                          <td className="p-3 font-semibold text-slate-900">#{sale.id}</td>
+                          <td className="p-3">
+                            <p className="font-medium text-slate-900">
+                              {sale.customer_name || "Walk-in Customer"}
+                            </p>
+                            <p className="text-[11px] text-slate-400 font-mono">
+                              {sale.customer_phone}
+                            </p>
                           </td>
-                          <td className="px-3 py-2 text-slate-700">{refund.created_by_name || "System"}</td>
-                          <td className="px-3 py-2 text-xs text-slate-500">{formatDateTime(refund.created_at)}</td>
+                          <td className="p-3 text-right font-bold text-slate-900 tabular-nums">
+                            {formatTaka(sale.total)}
+                          </td>
+                          <td className="p-3 text-right">
+                            {hasDue ? (
+                              <Badge variant="warning" size="sm" dot>
+                                Due {formatTaka(sale.due)}
+                              </Badge>
+                            ) : (
+                              <Badge variant="success" size="sm">
+                                Cleared
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="p-3 text-right text-slate-500 tabular-nums">
+                            {formatDateTime(sale.created_at)}
+                          </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+
+        {/* Product Stock Velocity & Stockout Risk (5 cols) */}
+        <div className="space-y-3 xl:col-span-5">
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-100 p-4">
+              <div>
+                <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+                  Inventory Velocity (30d)
+                </h3>
+                <p className="text-xs text-slate-500">Stock run-out risk and velocity forecasting</p>
               </div>
-            </>
-          )}
-        </Card>
+              <Link
+                href="/stock"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
+              >
+                Stock Ledger
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                  <tr>
+                    <th className="p-3 text-left">Product</th>
+                    <th className="p-3 text-right">Sold</th>
+                    <th className="p-3 text-right">Stock</th>
+                    <th className="p-3 text-right">Risk Level</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.productVelocity.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="p-8 text-center text-slate-400">
+                        No product velocity data available.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.productVelocity.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/60 transition-colors">
+                        <td className="p-3">
+                          <p className="font-medium text-slate-900 truncate max-w-[140px]">
+                            {item.name}
+                          </p>
+                          <p className="text-[10px] text-slate-400">
+                            {item.dailyVelocity} units/day
+                          </p>
+                        </td>
+                        <td className="p-3 text-right tabular-nums font-semibold text-slate-700">
+                          {item.qty30d}
+                        </td>
+                        <td className="p-3 text-right tabular-nums font-semibold text-slate-900">
+                          {item.stock}
+                        </td>
+                        <td className="p-3 text-right">{velocityRiskBadge(item.risk)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { AppVersion } from "@/components/common/AppVersion";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import type { AppUser } from "@/types/auth";
@@ -16,18 +17,18 @@ export function DashboardShell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-slate-100">
+    <div className="min-h-screen bg-slate-50">
       <Sidebar user={user} permissionMap={permissionMap} branding={branding} />
-      <div className="flex min-h-screen flex-col pb-16 lg:pb-0 lg:pl-55">
+      <div className="flex min-h-screen flex-col pb-16 lg:pb-0 lg:pl-60">
         <Topbar user={user} branding={branding} />
-        <main className="mx-auto w-full max-w-375 flex-1 p-4 lg:p-6">{children}</main>
-        <footer className="border-t border-slate-200 bg-white px-4 py-2 text-right text-xs text-slate-500">
-          Developed by{" "}
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <footer className="border-t border-slate-200/80 bg-white px-6 py-3 text-right text-xs text-slate-500">
+          ShopERP <AppVersion /> • Developed by{" "}
           <a
             href="https://facebook.com/abdullahalmasud.khan.1"
             target="_blank"
             rel="noreferrer"
-            className="font-medium text-blue-600 hover:text-blue-700 hover:underline"
+            className="font-medium text-slate-700 hover:text-blue-600 hover:underline"
           >
             Abdullah Al Masud
           </a>
@@ -36,3 +37,4 @@ export function DashboardShell({
     </div>
   );
 }
+

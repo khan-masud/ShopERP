@@ -2,10 +2,27 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  KeyRound,
+  Lock,
+  Mail,
+  Pencil,
+  Phone,
+  Plus,
+  Search,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  UserX,
+} from "lucide-react";
 import toast from "react-hot-toast";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
 import { formatDateTime } from "@/lib/utils";
 
 type StaffUser = {
@@ -51,24 +68,14 @@ async function fetchStaffUsers(
     pageSize: String(pageSize),
   });
 
-  if (search.trim()) {
-    params.set("q", search.trim());
-  }
+  if (search.trim()) params.set("q", search.trim());
+  if (includeInactive) params.set("includeInactive", "1");
 
-  if (includeInactive) {
-    params.set("includeInactive", "1");
-  }
-
-  const res = await fetch(`/api/users?${params.toString()}`, {
-    cache: "no-store",
-  });
-
+  const res = await fetch(`/api/users?${params.toString()}`, { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<StaffUsersResponse> | ApiErrorPayload;
-
   if (!res.ok || !payload.success) {
     throw new Error((payload as ApiErrorPayload).message ?? "Failed to load staff users");
   }
-
   return payload.data;
 }
 
@@ -91,11 +98,7 @@ export default function StaffUsersPage() {
   const [editEmail, setEditEmail] = useState("");
   const [editPhone, setEditPhone] = useState("");
 
-  const {
-    data,
-    isLoading,
-    isError,
-  } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["staff-users", search, includeInactive, page, pageSize],
     queryFn: () => fetchStaffUsers(search, includeInactive, page, pageSize),
   });
@@ -108,32 +111,15 @@ export default function StaffUsersPage() {
     total_pages: 1,
   };
 
-  const showingFrom =
-    pagination.total_count === 0 ? 0 : (pagination.page - 1) * pagination.page_size + 1;
-  const showingTo =
-    pagination.total_count === 0
-      ? 0
-      : Math.min(pagination.page * pagination.page_size, pagination.total_count);
-
   const createMutation = useMutation({
     mutationFn: async () => {
-      if (!name.trim()) {
-        throw new Error("Name is required");
-      }
-
-      if (!email.trim()) {
-        throw new Error("Email is required");
-      }
-
-      if (!password || password.length < 8) {
-        throw new Error("Password must be at least 8 characters");
-      }
+      if (!name.trim()) throw new Error("Name is required");
+      if (!email.trim()) throw new Error("Email is required");
+      if (!password || password.length < 8) throw new Error("Password must be at least 8 characters");
 
       const res = await fetch("/api/users", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim(),
@@ -143,13 +129,10 @@ export default function StaffUsersPage() {
       });
 
       const payload = (await res.json()) as ApiSuccess<{ user: StaffUser }> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to create staff user");
-      }
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to create staff user");
     },
     onSuccess: async () => {
-      toast.success("Staff user created");
+      toast.success("Staff user created successfully");
       setName("");
       setEmail("");
       setPhone("");
@@ -157,57 +140,36 @@ export default function StaffUsersPage() {
       setPage(1);
       await queryClient.invalidateQueries({ queryKey: ["staff-users"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const toggleStatusMutation = useMutation({
     mutationFn: async (user: StaffUser) => {
       const res = await fetch(`/api/users/${user.id}`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          is_active: !user.is_active,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_active: !user.is_active }),
       });
 
       const payload = (await res.json()) as ApiSuccess<{ user: StaffUser }> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to update staff status");
-      }
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to update staff status");
     },
     onSuccess: async () => {
       toast.success("Staff user status updated");
       await queryClient.invalidateQueries({ queryKey: ["staff-users"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const editMutation = useMutation({
     mutationFn: async () => {
-      if (!editingUserId) {
-        throw new Error("No staff user selected");
-      }
-
-      if (!editName.trim()) {
-        throw new Error("Name is required");
-      }
-
-      if (!editEmail.trim()) {
-        throw new Error("Email is required");
-      }
+      if (!editingUserId) throw new Error("No user selected for edit");
+      if (!editName.trim()) throw new Error("Name is required");
+      if (!editEmail.trim()) throw new Error("Email is required");
 
       const res = await fetch(`/api/users/${editingUserId}`, {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: editName.trim(),
           email: editEmail.trim(),
@@ -216,40 +178,27 @@ export default function StaffUsersPage() {
       });
 
       const payload = (await res.json()) as ApiSuccess<{ user: StaffUser }> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to update staff user");
-      }
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to update staff user");
     },
     onSuccess: async () => {
       toast.success("Staff user updated");
       closeEditModal();
       await queryClient.invalidateQueries({ queryKey: ["staff-users"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (staffUser: StaffUser) => {
-      const res = await fetch(`/api/users/${staffUser.id}`, {
-        method: "DELETE",
-      });
-
+      const res = await fetch(`/api/users/${staffUser.id}`, { method: "DELETE" });
       const payload = (await res.json()) as ApiSuccess<{ user: StaffUser }> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to delete staff user");
-      }
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to delete staff user");
     },
     onSuccess: async () => {
       toast.success("Staff user deleted");
       await queryClient.invalidateQueries({ queryKey: ["staff-users"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   function openEditModal(staffUser: StaffUser) {
@@ -263,299 +212,292 @@ export default function StaffUsersPage() {
   function closeEditModal() {
     setIsEditModalOpen(false);
     setEditingUserId(null);
-    setEditName("");
-    setEditEmail("");
-    setEditPhone("");
   }
 
   function confirmDeleteUser(staffUser: StaffUser) {
-    const confirmed = window.confirm(
-      `Delete staff user \"${staffUser.name}\" (${staffUser.email})? This action cannot be undone.`,
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
+    if (!window.confirm(`Delete staff user "${staffUser.name}" (${staffUser.email})?`)) return;
     deleteMutation.mutate(staffUser);
   }
 
   return (
-    <div className="space-y-5">
-      <Card className="p-4">
-        <h3 className="text-sm font-semibold text-slate-900">Create Staff User</h3>
+    <div className="space-y-6">
+      {/* Create User Card */}
+      <Card className="p-4 space-y-3">
+        <div className="border-b border-slate-100 pb-2 flex items-center gap-2">
+          <UserPlus size={15} className="text-slate-500" />
+          <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+            Add New Staff Member
+          </h3>
+        </div>
 
-        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <Input
-            label="Name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Staff name"
-          />
-          <Input
-            label="Email"
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="staff@domain.com"
-          />
-          <Input
-            label="Phone"
-            value={phone}
-            onChange={(event) => setPhone(event.target.value)}
-            placeholder="Optional"
-          />
-          <Input
-            label="Password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="Minimum 8 chars"
-          />
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-transparent select-none">Action</span>
-            <Button className="w-full" onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
-              {createMutation.isPending ? "Creating..." : "Create Staff"}
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-12">
+          <div className="xl:col-span-3">
+            <label className="block text-xs font-medium text-slate-700">Full Name *</label>
+            <input
+              type="text"
+              placeholder="e.g. Tanvir Ahmed"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div className="xl:col-span-3">
+            <label className="block text-xs font-medium text-slate-700">Login Email *</label>
+            <input
+              type="email"
+              placeholder="tanvir@shop.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">Phone</label>
+            <input
+              type="text"
+              placeholder="+8801..."
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">Password *</label>
+            <input
+              type="password"
+              placeholder="Min 8 characters"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div className="xl:col-span-2 flex items-end">
+            <Button
+              onClick={() => createMutation.mutate()}
+              disabled={createMutation.isPending || !name || !email || !password}
+              isLoading={createMutation.isPending}
+              size="sm"
+              className="h-9 w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+            >
+              <Plus size={14} />
+              Create Account
             </Button>
           </div>
         </div>
       </Card>
 
+      {/* Staff Directory Table */}
       <Card className="overflow-hidden">
-        <div className="border-b border-slate-200 px-4 py-3">
-          <h3 className="text-sm font-semibold text-slate-900">Staff Users</h3>
-        </div>
-
-        <div className="grid gap-3 border-b border-slate-200 px-4 py-3 md:grid-cols-3">
-          <Input
-            label="Search"
-            placeholder="Search by name/email/phone"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-          />
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-600">Status Filter</span>
-            <span className="flex h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm text-slate-700">
+        <div className="border-b border-slate-100 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+              Staff Directory ({pagination.total_count})
+            </h3>
+            <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeInactive}
-                onChange={(event) => {
-                  setIncludeInactive(event.target.checked);
+                onChange={(e) => {
+                  setIncludeInactive(e.target.checked);
                   setPage(1);
                 }}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
               />
-              Include inactive users
-            </span>
-          </label>
+              Show deactivated accounts
+            </label>
+          </div>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-transparent select-none">Action</span>
-            <Button
-              variant="secondary"
-              className="h-10 w-full"
-              onClick={() => {
-                setSearch("");
-                setIncludeInactive(true);
+          <div className="relative max-w-sm">
+            <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search by name, email, or phone..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
                 setPage(1);
               }}
+              className="h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 pl-8 pr-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-xs">
+            <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+              <tr>
+                <th className="p-3 text-left">Staff Member</th>
+                <th className="p-3 text-left">Contact</th>
+                <th className="p-3 text-left">Account Status</th>
+                <th className="p-3 text-left">Last Active</th>
+                <th className="p-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={5} className="p-8 text-center text-slate-400">
+                    Loading directory...
+                  </td>
+                </tr>
+              ) : users.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="p-8 text-center text-slate-400">
+                    No staff accounts match your search.
+                  </td>
+                </tr>
+              ) : (
+                users.map((user) => (
+                  <tr key={user.id} className="hover:bg-slate-50/50 transition-colors">
+                    <td className="p-3">
+                      <p className="font-semibold text-slate-900">{user.name}</p>
+                      <p className="text-[11px] text-slate-400">{user.email}</p>
+                    </td>
+                    <td className="p-3 font-mono text-slate-600">
+                      {user.phone || "&mdash;"}
+                    </td>
+                    <td className="p-3">
+                      {user.is_active ? (
+                        <Badge variant="success" size="sm" dot>
+                          Active
+                        </Badge>
+                      ) : (
+                        <Badge variant="slate" size="sm">
+                          Suspended
+                        </Badge>
+                      )}
+                    </td>
+                    <td className="p-3 text-slate-400 tabular-nums">
+                      {user.last_login_at ? formatDateTime(user.last_login_at) : "Never logged in"}
+                    </td>
+                    <td className="p-3 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(user)}
+                          className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                          title="Edit profile"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleStatusMutation.mutate(user)}
+                          disabled={toggleStatusMutation.isPending}
+                          className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            user.is_active
+                              ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                              : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          }`}
+                        >
+                          {user.is_active ? "Suspend" : "Activate"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => confirmDeleteUser(user)}
+                          disabled={deleteMutation.isPending}
+                          className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors disabled:opacity-50"
+                          title="Delete staff"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination footer */}
+        <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
+          <span>
+            Showing {users.length} of {pagination.total_count} members
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => setPage((p) => Math.max(p - 1, 1))}
+              disabled={page <= 1}
             >
-              Clear Filters
+              <ChevronLeft size={12} />
+            </Button>
+            <span className="px-2 font-mono text-[11px]">
+              {page} / {pagination.total_pages}
+            </span>
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => setPage((p) => Math.min(p + 1, pagination.total_pages))}
+              disabled={page >= pagination.total_pages}
+            >
+              <ChevronRight size={12} />
             </Button>
           </div>
         </div>
-
-        {isLoading ? <p className="px-4 py-6 text-sm text-slate-500">Loading staff users...</p> : null}
-        {isError ? (
-          <p className="px-4 py-6 text-sm text-red-600">Failed to load staff users. Admin access is required.</p>
-        ) : null}
-
-        {!isLoading && !isError ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-3 py-2 text-left">Name</th>
-                  <th className="px-3 py-2 text-left">Email</th>
-                  <th className="px-3 py-2 text-left">Phone</th>
-                  <th className="px-3 py-2 text-left">Status</th>
-                  <th className="px-3 py-2 text-left">Last Login</th>
-                  <th className="px-3 py-2 text-left">Created</th>
-                  <th className="px-3 py-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-8 text-center text-slate-500" colSpan={7}>
-                      No staff users found
-                    </td>
-                  </tr>
-                ) : (
-                  users.map((user) => (
-                    <tr key={user.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2 font-medium text-slate-900">{user.name}</td>
-                      <td className="px-3 py-2 text-slate-700">{user.email}</td>
-                      <td className="px-3 py-2 text-slate-700">{user.phone || "-"}</td>
-                      <td className="px-3 py-2">
-                        <span
-                          className={
-                            user.is_active
-                              ? "rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700"
-                              : "rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-700"
-                          }
-                        >
-                          {user.is_active ? "Active" : "Inactive"}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-xs text-slate-500">
-                        {user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}
-                      </td>
-                      <td className="px-3 py-2 text-xs text-slate-500">{formatDateTime(user.created_at)}</td>
-                      <td className="px-3 py-2 text-right">
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="min-w-20"
-                            disabled={
-                              toggleStatusMutation.isPending || editMutation.isPending || deleteMutation.isPending
-                            }
-                            onClick={() => openEditModal(user)}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            className="min-w-20"
-                            disabled={
-                              toggleStatusMutation.isPending || editMutation.isPending || deleteMutation.isPending
-                            }
-                            onClick={() => confirmDeleteUser(user)}
-                          >
-                            Delete
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant={user.is_active ? "secondary" : "primary"}
-                            className="min-w-24"
-                            disabled={
-                              toggleStatusMutation.isPending || editMutation.isPending || deleteMutation.isPending
-                            }
-                            onClick={() => toggleStatusMutation.mutate(user)}
-                          >
-                            {user.is_active ? "Deactivate" : "Activate"}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-
-        {!isLoading && !isError ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3">
-            <p className="text-xs text-slate-600">
-              Showing {showingFrom}-{showingTo} of {pagination.total_count}
-            </p>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                <span>Rows</span>
-                <select
-                  className="h-8 rounded-md border border-slate-300 px-2 text-xs"
-                  value={String(pagination.page_size)}
-                  onChange={(event) => {
-                    setPageSize(Number(event.target.value));
-                    setPage(1);
-                  }}
-                >
-                  <option value="10">10</option>
-                  <option value="25">25</option>
-                  <option value="50">50</option>
-                  <option value="100">100</option>
-                </select>
-              </label>
-
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
-                disabled={pagination.page <= 1}
-              >
-                Previous
-              </Button>
-
-              <span className="min-w-24 text-center text-xs text-slate-600">
-                Page {pagination.page} of {pagination.total_pages}
-              </span>
-
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setPage((prev) => Math.min(prev + 1, pagination.total_pages))}
-                disabled={pagination.page >= pagination.total_pages}
-              >
-                Next
-              </Button>
-            </div>
-          </div>
-        ) : null}
       </Card>
 
-      {isEditModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <Card className="w-full max-w-3xl p-4">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-slate-900">Edit Staff User</h3>
-              <Button variant="ghost" size="sm" onClick={closeEditModal} disabled={editMutation.isPending}>
-                Close
-              </Button>
-            </div>
+      {/* Edit User Modal */}
+      <Modal
+        isOpen={isEditModalOpen}
+        onClose={closeEditModal}
+        title="Edit Staff Member"
+        maxWidth="md"
+      >
+        <div className="p-5 space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Full Name *</label>
+            <input
+              type="text"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
 
-            <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-              <Input
-                label="Name"
-                value={editName}
-                onChange={(event) => setEditName(event.target.value)}
-                placeholder="Staff name"
-              />
-              <Input
-                label="Email"
-                type="email"
-                value={editEmail}
-                onChange={(event) => setEditEmail(event.target.value)}
-                placeholder="staff@domain.com"
-              />
-              <Input
-                label="Phone"
-                value={editPhone}
-                onChange={(event) => setEditPhone(event.target.value)}
-                placeholder="Optional"
-              />
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-transparent select-none">Action</span>
-                <div className="flex items-center gap-2">
-                  <Button className="w-full" onClick={() => editMutation.mutate()} disabled={editMutation.isPending}>
-                    {editMutation.isPending ? "Saving..." : "Save"}
-                  </Button>
-                  <Button variant="ghost" onClick={closeEditModal} disabled={editMutation.isPending}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </Card>
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Email Address *</label>
+            <input
+              type="email"
+              value={editEmail}
+              onChange={(e) => setEditEmail(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Phone</label>
+            <input
+              type="text"
+              value={editPhone}
+              onChange={(e) => setEditPhone(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <Button variant="secondary" size="sm" onClick={closeEditModal}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => editMutation.mutate()}
+              disabled={editMutation.isPending}
+              isLoading={editMutation.isPending}
+              size="sm"
+              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              Save Profile
+            </Button>
+          </div>
         </div>
-      ) : null}
+      </Modal>
     </div>
   );
 }
+

@@ -2,10 +2,23 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Calendar,
+  CreditCard,
+  DollarSign,
+  Pencil,
+  Plus,
+  Receipt,
+  Search,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-react";
 import toast from "react-hot-toast";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
 import { StatCard } from "@/components/ui/StatCard";
 import { formatDateTime, formatTaka } from "@/lib/utils";
 
@@ -60,14 +73,8 @@ function formatInputDate(date: Date) {
 }
 
 function normalizeDateInput(value: string) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return value;
-  }
-
-  if (value.length >= 10) {
-    return value.slice(0, 10);
-  }
-
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  if (value.length >= 10) return value.slice(0, 10);
   return formatInputDate(new Date());
 }
 
@@ -89,34 +96,15 @@ async function fetchExpenses(filters: {
   toDate: string;
 }) {
   const params = new URLSearchParams();
-
-  if (filters.search.trim()) {
-    params.set("q", filters.search.trim());
-  }
-
-  if (filters.category) {
-    params.set("category", filters.category);
-  }
-
-  if (filters.fromDate) {
-    params.set("from", filters.fromDate);
-  }
-
-  if (filters.toDate) {
-    params.set("to", filters.toDate);
-  }
+  if (filters.search.trim()) params.set("q", filters.search.trim());
+  if (filters.category) params.set("category", filters.category);
+  if (filters.fromDate) params.set("from", filters.fromDate);
+  if (filters.toDate) params.set("to", filters.toDate);
 
   const query = params.toString();
-  const res = await fetch(query ? `/api/expenses?${query}` : "/api/expenses", {
-    cache: "no-store",
-  });
-
+  const res = await fetch(query ? `/api/expenses?${query}` : "/api/expenses", { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<ExpensesResponse> | ApiErrorPayload;
-
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to load expenses");
-  }
-
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load expenses");
   return payload.data;
 }
 
@@ -141,11 +129,7 @@ export default function ExpensesPage() {
   const [editExpenseDate, setEditExpenseDate] = useState(formatInputDate(new Date()));
   const [editNote, setEditNote] = useState("");
 
-  const {
-    data,
-    isLoading,
-    isError,
-  } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["expenses-module", search, category, fromDate, toDate],
     queryFn: () => fetchExpenses({ search, category, fromDate, toDate }),
   });
@@ -153,20 +137,12 @@ export default function ExpensesPage() {
   const addExpenseMutation = useMutation({
     mutationFn: async () => {
       const parsedAmount = Number(amount);
-
-      if (!title.trim()) {
-        throw new Error("Expense title is required");
-      }
-
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-        throw new Error("Enter a valid amount");
-      }
+      if (!title.trim()) throw new Error("Expense title is required");
+      if (!parsedAmount || parsedAmount <= 0) throw new Error("Enter a valid amount");
 
       const res = await fetch("/api/expenses", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: title.trim(),
           amount: parsedAmount,
@@ -177,51 +153,32 @@ export default function ExpensesPage() {
       });
 
       const payload = (await res.json()) as ApiSuccess<{ expense: ExpenseItem }> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to add expense");
-      }
-
-      return payload.data;
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to add expense");
     },
     onSuccess: async () => {
-      toast.success("Expense added");
+      toast.success("Expense recorded successfully");
       setTitle("");
       setAmount("");
       setNote("");
-
+      setExpenseDate(formatInputDate(new Date()));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["expenses-module"] }),
         queryClient.invalidateQueries({ queryKey: ["reports-overview"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-range"] }),
       ]);
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const updateExpenseMutation = useMutation({
     mutationFn: async () => {
-      if (!editingExpenseId) {
-        throw new Error("No expense selected for edit");
-      }
-
+      if (!editingExpenseId) throw new Error("No expense selected for edit");
       const parsedAmount = Number(editAmount);
-
-      if (!editTitle.trim()) {
-        throw new Error("Expense title is required");
-      }
-
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-        throw new Error("Enter a valid amount");
-      }
+      if (!editTitle.trim()) throw new Error("Expense title is required");
+      if (!parsedAmount || parsedAmount <= 0) throw new Error("Enter a valid amount");
 
       const res = await fetch(`/api/expenses/${editingExpenseId}`, {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: editTitle.trim(),
           amount: parsedAmount,
@@ -232,71 +189,40 @@ export default function ExpensesPage() {
       });
 
       const payload = (await res.json()) as ApiSuccess<{ expense: ExpenseItem }> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to update expense");
-      }
-
-      return payload.data;
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to update expense");
     },
     onSuccess: async () => {
       toast.success("Expense updated");
       closeEditModal();
-
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["expenses-module"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-overview"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-range"] }),
-      ]);
+      await queryClient.invalidateQueries({ queryKey: ["expenses-module"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const deleteExpenseMutation = useMutation({
     mutationFn: async (expenseId: string) => {
-      const res = await fetch(`/api/expenses/${expenseId}`, {
-        method: "DELETE",
-      });
-
+      const res = await fetch(`/api/expenses/${expenseId}`, { method: "DELETE" });
       const payload = (await res.json()) as ApiSuccess<unknown> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to delete expense");
-      }
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to delete expense");
     },
     onSuccess: async () => {
-      toast.success("Expense deleted");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["expenses-module"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-overview"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-range"] }),
-      ]);
+      toast.success("Expense entry deleted");
+      await queryClient.invalidateQueries({ queryKey: ["expenses-module"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   function confirmAndDeleteExpense(expense: ExpenseItem) {
-    const confirmed = window.confirm(
-      `Delete expense \"${expense.title}\"? This action cannot be undone.`,
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
+    if (!window.confirm(`Delete expense "${expense.title}"?`)) return;
     deleteExpenseMutation.mutate(expense.id);
   }
 
   function startEditingExpense(expense: ExpenseItem) {
     setEditingExpenseId(expense.id);
     setEditTitle(expense.title);
-    setEditAmount(String(expense.amount ?? ""));
+    setEditAmount(String(expense.amount));
     setEditExpenseCategory(expense.category);
-    setEditExpenseDate(normalizeDateInput(String(expense.expense_date ?? "")));
+    setEditExpenseDate(normalizeDateInput(expense.expense_date));
     setEditNote(expense.note ?? "");
     setIsEditModalOpen(true);
   }
@@ -304,11 +230,6 @@ export default function ExpensesPage() {
   function closeEditModal() {
     setIsEditModalOpen(false);
     setEditingExpenseId(null);
-    setEditTitle("");
-    setEditAmount("");
-    setEditExpenseCategory("Purchase");
-    setEditExpenseDate(formatInputDate(new Date()));
-    setEditNote("");
   }
 
   function applyCurrentMonthFilter() {
@@ -330,294 +251,334 @@ export default function ExpensesPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      {/* Top Stat Cards */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <button type="button" className="text-left" onClick={applyCurrentMonthFilter}>
+        <div onClick={applyCurrentMonthFilter} className="cursor-pointer">
           <StatCard
-            title="Current Month Entries"
+            title="Monthly Expense Entries"
             value={String(summary.current_month_expense_count)}
-            accent="blue"
-            hint="Click to filter current month"
+            accent="slate"
+            icon={<Receipt size={15} />}
+            hint="Recorded bills this month"
           />
-        </button>
-        <button type="button" className="text-left" onClick={applyCurrentMonthFilter}>
+        </div>
+        <div onClick={applyCurrentMonthFilter} className="cursor-pointer">
           <StatCard
-            title="Current Month Expense"
+            title="Monthly Total Spent"
             value={formatTaka(summary.current_month_total_amount)}
             accent="red"
-            hint="Click to filter current month"
+            icon={<DollarSign size={15} />}
+            hint="Total operational expenses"
           />
-        </button>
-        <button type="button" className="text-left" onClick={applyCurrentMonthFilter}>
+        </div>
+        <div onClick={applyCurrentMonthFilter} className="cursor-pointer">
           <StatCard
-            title="Current Month Top Category"
+            title="Top Spend Category"
             value={
               summary.current_month_top_category
                 ? `${summary.current_month_top_category} (${formatTaka(summary.current_month_top_category_total_amount)})`
                 : "N/A"
             }
             accent="orange"
-            hint="Click to filter current month"
+            icon={<Tag size={15} />}
+            hint="Highest expense category"
           />
-        </button>
+        </div>
       </div>
 
+      {/* Quick Add Expense Card */}
       <Card className="p-4">
-        <h3 className="text-sm font-semibold text-slate-900">Add New Expense</h3>
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+            Record New Operational Expense
+          </h3>
+          <p className="text-xs text-slate-500">
+            Add rent, electricity, supplier purchases, or miscellaneous shop costs
+          </p>
+        </div>
 
-        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <Input
-            label="Title"
-            placeholder="e.g. Monthly electricity bill"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            className="xl:col-span-2"
-          />
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-12">
+          <div className="xl:col-span-4">
+            <label className="block text-xs font-medium text-slate-700">Expense Title *</label>
+            <input
+              type="text"
+              placeholder="e.g. Shop monthly rent"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+            />
+          </div>
 
-          <Input
-            label="Amount"
-            type="number"
-            min={0}
-            step="0.01"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            placeholder="0.00"
-          />
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">Amount (৳) *</label>
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              placeholder="0.00"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 font-bold focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
+            />
+          </div>
 
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-600">Category</span>
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">Category *</label>
             <select
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
               value={expenseCategory}
-              onChange={(event) => setExpenseCategory(event.target.value as ExpenseCategory)}
+              onChange={(e) => setExpenseCategory(e.target.value as ExpenseCategory)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
             >
-              {expenseCategories.map((item) => (
-                <option key={item} value={item}>
-                  {item}
+              {expenseCategories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
                 </option>
               ))}
             </select>
-          </label>
+          </div>
 
-          <Input
-            label="Expense Date"
-            type="date"
-            value={expenseDate}
-            onChange={(event) => setExpenseDate(event.target.value)}
-          />
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">Expense Date *</label>
+            <input
+              type="date"
+              value={expenseDate}
+              onChange={(e) => setExpenseDate(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+            />
+          </div>
 
-          <Input
-            label="Note"
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder="Optional"
-            className="md:col-span-2 xl:col-span-4"
-          />
-
-          <div className="md:col-span-2 xl:col-span-5 flex items-end justify-center">
-            <Button onClick={() => addExpenseMutation.mutate()} disabled={addExpenseMutation.isPending}>
-              {addExpenseMutation.isPending ? "Saving..." : "Add Expense"}
+          <div className="xl:col-span-2 flex items-end">
+            <Button
+              onClick={() => addExpenseMutation.mutate()}
+              disabled={addExpenseMutation.isPending || !title || !amount}
+              isLoading={addExpenseMutation.isPending}
+              size="sm"
+              className="h-9 w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+            >
+              <Plus size={14} />
+              Save Expense
             </Button>
           </div>
         </div>
       </Card>
 
-      <Card className="p-4">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <Input
-            label="Search"
-            placeholder="Title or note"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
+      {/* Expense Ledger Table */}
+      <Card className="overflow-hidden">
+        <div className="border-b border-slate-100 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+              Expense History Ledger
+            </h3>
+            <span className="text-xs text-slate-500 font-medium">
+              Total Recorded: <strong className="text-rose-600">{formatTaka(summary.total_amount)}</strong>
+            </span>
+          </div>
 
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-600">Category</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1">
+              <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search by title or note..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 pl-8 pr-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+              />
+            </div>
+
             <select
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
               value={category}
-              onChange={(event) => setCategory(event.target.value)}
+              onChange={(e) => setCategory(e.target.value)}
+              className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
               <option value="">All Categories</option>
-              {expenseCategories.map((item) => (
-                <option key={item} value={item}>
-                  {item}
+              {expenseCategories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
                 </option>
               ))}
             </select>
-          </label>
 
-          <Input
-            label="From"
-            type="date"
-            value={fromDate}
-            onChange={(event) => setFromDate(event.target.value)}
-          />
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-2 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+            />
+            <span className="text-xs text-slate-400">to</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-2 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+        </div>
 
-          <Input
-            label="To"
-            type="date"
-            value={toDate}
-            onChange={(event) => setToDate(event.target.value)}
-          />
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-xs">
+            <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+              <tr>
+                <th className="p-3 text-left">Expense Title</th>
+                <th className="p-3 text-left">Category</th>
+                <th className="p-3 text-right">Amount</th>
+                <th className="p-3 text-left">Recorded By</th>
+                <th className="p-3 text-right">Date</th>
+                <th className="p-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                    Loading expenses...
+                  </td>
+                </tr>
+              ) : expenses.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                    No expense records found for current filters.
+                  </td>
+                </tr>
+              ) : (
+                expenses.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50/60 transition-colors">
+                    <td className="p-3">
+                      <p className="font-semibold text-slate-900">{item.title}</p>
+                      {item.note ? <p className="text-[10px] text-slate-400">{item.note}</p> : null}
+                    </td>
+                    <td className="p-3">
+                      <Badge variant="purple" size="sm">
+                        {item.category}
+                      </Badge>
+                    </td>
+                    <td className="p-3 text-right font-bold text-rose-600 tabular-nums">
+                      {formatTaka(item.amount)}
+                    </td>
+                    <td className="p-3 text-slate-500">{item.created_by_name || "System"}</td>
+                    <td className="p-3 text-right text-slate-400 tabular-nums text-[11px]">
+                      {formatDateTime(item.created_at)}
+                    </td>
+                    <td className="p-3 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditingExpense(item)}
+                          className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                          title="Edit expense"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => confirmAndDeleteExpense(item)}
+                          disabled={deleteExpenseMutation.isPending}
+                          className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors disabled:opacity-50"
+                          title="Delete expense"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-transparent select-none">Action</span>
+      {/* Edit Modal */}
+      <Modal
+        isOpen={isEditModalOpen}
+        onClose={closeEditModal}
+        title="Edit Expense Record"
+        maxWidth="md"
+      >
+        <div className="p-5 space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Expense Title *</label>
+            <input
+              type="text"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Amount (৳) *</label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={editAmount}
+                onChange={(e) => setEditAmount(e.target.value)}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 font-bold focus:border-slate-900 focus:outline-none tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Category *</label>
+              <select
+                value={editExpenseCategory}
+                onChange={(e) => setEditExpenseCategory(e.target.value as ExpenseCategory)}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+              >
+                {expenseCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Expense Date</label>
+            <input
+              type="date"
+              value={editExpenseDate}
+              onChange={(e) => setEditExpenseDate(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Note</label>
+            <input
+              type="text"
+              value={editNote}
+              onChange={(e) => setEditNote(e.target.value)}
+              placeholder="Optional notes"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
             <Button
-              variant="ghost"
-              className="h-10 w-full"
-              onClick={() => {
-                setSearch("");
-                setCategory("");
-                setFromDate("");
-                setToDate("");
-              }}
+              variant="secondary"
+              size="sm"
+              onClick={closeEditModal}
+              disabled={updateExpenseMutation.isPending}
             >
-              Clear Filters
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              className="bg-slate-900 hover:bg-slate-800 text-white"
+              onClick={() => updateExpenseMutation.mutate()}
+              disabled={updateExpenseMutation.isPending}
+              isLoading={updateExpenseMutation.isPending}
+            >
+              Save Changes
             </Button>
           </div>
         </div>
-      </Card>
-
-      <Card className="overflow-hidden">
-        <div className="border-b border-slate-200 px-4 py-3">
-          <h3 className="text-sm font-semibold text-slate-900">Expense Ledger</h3>
-        </div>
-
-        {isLoading ? <p className="px-4 py-6 text-sm text-slate-500">Loading expenses...</p> : null}
-        {isError ? <p className="px-4 py-6 text-sm text-red-600">Failed to load expenses.</p> : null}
-
-        {!isLoading && !isError ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-3 py-2 text-left">Date</th>
-                  <th className="px-3 py-2 text-left">Title</th>
-                  <th className="px-3 py-2 text-left">Category</th>
-                  <th className="px-3 py-2 text-right">Amount</th>
-                  <th className="px-3 py-2 text-left">Created By</th>
-                  <th className="px-3 py-2 text-left">Note</th>
-                  <th className="px-3 py-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {expenses.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-8 text-center text-slate-500" colSpan={7}>
-                      No expenses found
-                    </td>
-                  </tr>
-                ) : (
-                  expenses.map((item) => (
-                    <tr key={item.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2 text-xs text-slate-500">{formatDateTime(item.created_at)}</td>
-                      <td className="px-3 py-2 font-medium text-slate-900">{item.title}</td>
-                      <td className="px-3 py-2 text-slate-700">{item.category}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-red-700">{formatTaka(item.amount)}</td>
-                      <td className="px-3 py-2 text-slate-700">{item.created_by_name || "System"}</td>
-                      <td className="px-3 py-2 text-xs text-slate-600">{item.note || "-"}</td>
-                      <td className="px-3 py-2 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => startEditingExpense(item)}
-                            disabled={deleteExpenseMutation.isPending || updateExpenseMutation.isPending}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => confirmAndDeleteExpense(item)}
-                            disabled={deleteExpenseMutation.isPending || updateExpenseMutation.isPending}
-                          >
-                            Delete
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-      </Card>
-      {isEditModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <Card className="w-full max-w-3xl p-4">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-slate-900">Edit Expense</h3>
-              <Button variant="ghost" size="sm" onClick={closeEditModal} disabled={updateExpenseMutation.isPending}>
-                Close
-              </Button>
-            </div>
-
-            <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-              <Input
-                label="Title"
-                placeholder="e.g. Monthly electricity bill"
-                value={editTitle}
-                onChange={(event) => setEditTitle(event.target.value)}
-                className="xl:col-span-2"
-              />
-
-              <Input
-                label="Amount"
-                type="number"
-                min={0}
-                step="0.01"
-                value={editAmount}
-                onChange={(event) => setEditAmount(event.target.value)}
-                placeholder="0.00"
-              />
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-slate-600">Category</span>
-                <select
-                  className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-                  value={editExpenseCategory}
-                  onChange={(event) => setEditExpenseCategory(event.target.value as ExpenseCategory)}
-                >
-                  {expenseCategories.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <Input
-                label="Expense Date"
-                type="date"
-                value={editExpenseDate}
-                onChange={(event) => setEditExpenseDate(event.target.value)}
-              />
-
-              <Input
-                label="Note"
-                value={editNote}
-                onChange={(event) => setEditNote(event.target.value)}
-                placeholder="Optional"
-                className="md:col-span-2 xl:col-span-4"
-              />
-
-              <div className="md:col-span-2 xl:col-span-5 flex items-end justify-center">
-                <div className="flex items-center gap-2">
-                  <Button onClick={() => updateExpenseMutation.mutate()} disabled={updateExpenseMutation.isPending}>
-                    {updateExpenseMutation.isPending ? "Saving..." : "Update Expense"}
-                  </Button>
-                  <Button variant="ghost" onClick={closeEditModal} disabled={updateExpenseMutation.isPending}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </Card>
-        </div>
-      ) : null}
+      </Modal>
     </div>
   );
 }

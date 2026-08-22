@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import * as XLSX from "xlsx";
+import { FileSpreadsheet, FileText, Printer } from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -1036,13 +1038,11 @@ export default function ReportsPage() {
 
   const [draftFilters, setDraftFilters] = useState<ReportFilters>(defaults);
   const [appliedFilters, setAppliedFilters] = useState<ReportFilters>(defaults);
-  const [fromDisplayInput, setFromDisplayInput] = useState(formatDate(defaults.from));
-  const [toDisplayInput, setToDisplayInput] = useState(formatDate(defaults.to));
   const [generatedAt, setGeneratedAt] = useState(new Date().toISOString());
   const [tablePage, setTablePage] = useState(1);
   const [showSpecialCustomRange, setShowSpecialCustomRange] = useState(false);
-  const [specialCustomFromInput, setSpecialCustomFromInput] = useState(formatDate(defaults.from));
-  const [specialCustomToInput, setSpecialCustomToInput] = useState(formatDate(defaults.to));
+  const [specialCustomFrom, setSpecialCustomFrom] = useState(defaults.from);
+  const [specialCustomTo, setSpecialCustomTo] = useState(defaults.to);
   const [specialCustomGroupBy, setSpecialCustomGroupBy] = useState<GroupBy>(defaults.groupBy);
 
   const isDraftRangeValid = useMemo(
@@ -1096,38 +1096,19 @@ export default function ReportsPage() {
 
     setDraftFilters(next);
     setAppliedFilters(next);
-    setFromDisplayInput(formatDate(next.from));
-    setToDisplayInput(formatDate(next.to));
     setTablePage(1);
     setGeneratedAt(new Date().toISOString());
   }
 
   function handleGenerate() {
-    const parsedFrom = parseDisplayDateInput(fromDisplayInput);
-    const parsedTo = parseDisplayDateInput(toDisplayInput);
-
-    if (!parsedFrom || !parsedTo || !isDateRangeValid(parsedFrom, parsedTo)) {
-      toast.error("Please select a valid range.");
-      return;
-    }
-
-    if (!isDraftRangeValid) {
-      toast.error("Please select a valid range.");
+    if (!isDateRangeValid(draftFilters.from, draftFilters.to)) {
+      toast.error("Please select a valid date range.");
       return;
     }
 
     const next = {
       ...draftFilters,
-      from: parsedFrom,
-      to: parsedTo,
     };
-
-    if (next.preset !== "custom") {
-      const rule = getPresetRange(next.preset);
-      next.groupBy = rule.groupBy;
-      next.from = rule.from;
-      next.to = rule.to;
-    }
 
     setAppliedFilters(next);
     setTablePage(1);
@@ -1139,10 +1120,8 @@ export default function ReportsPage() {
     const fresh = getDefaultFilters();
     setDraftFilters(fresh);
     setAppliedFilters(fresh);
-    setFromDisplayInput(formatDate(fresh.from));
-    setToDisplayInput(formatDate(fresh.to));
-    setSpecialCustomFromInput(formatDate(fresh.from));
-    setSpecialCustomToInput(formatDate(fresh.to));
+    setSpecialCustomFrom(fresh.from);
+    setSpecialCustomTo(fresh.to);
     setSpecialCustomGroupBy(fresh.groupBy);
     setShowSpecialCustomRange(false);
     setTablePage(1);
@@ -1231,58 +1210,57 @@ export default function ReportsPage() {
   }
 
   function handleOpenSpecialCustomReport() {
-    const parsedFrom = parseDisplayDateInput(specialCustomFromInput);
-    const parsedTo = parseDisplayDateInput(specialCustomToInput);
-
-    if (!parsedFrom || !parsedTo || !isDateRangeValid(parsedFrom, parsedTo)) {
-      toast.error("Please enter a valid custom range in DD-MM-YYYY");
+    if (!specialCustomFrom || !specialCustomTo || !isDateRangeValid(specialCustomFrom, specialCustomTo)) {
+      toast.error("Please enter a valid custom range");
       return;
     }
 
-    const selection = buildSpecialReportSelection("custom", parsedFrom, parsedTo, specialCustomGroupBy);
+    const selection = buildSpecialReportSelection("custom", specialCustomFrom, specialCustomTo, specialCustomGroupBy);
     openSpecialPreviewTab(selection);
   }
 
   const showCustomGroupByControl = draftFilters.preset === "custom";
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h2 className="text-2xl font-semibold text-slate-900">Template Reports</h2>
-          <p className="text-sm text-slate-500">
-            Detailed but clean report templates with one-click print, PDF, and Excel exports.
-          </p>
+    <div className="space-y-6">
+      {/* Report Generator Controls */}
+      <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+            Report Parameters
+          </h3>
+          <div className="flex flex-wrap gap-1">
+            {(["today", "yesterday", "last_week", "last_month", "last_year", "alltime"] as RangePreset[]).map(
+              (preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    draftFilters.preset === preset
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {presetLabels[preset]}
+                </button>
+              ),
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={handlePrint}>
-            Print
-          </Button>
-          <Button variant="secondary" onClick={handleExportPdf}>
-            Export PDF
-          </Button>
-          <Button variant="secondary" onClick={handleExportExcel}>
-            Export Excel
-          </Button>
-        </div>
-      </div>
-
-      <Card className="p-4">
-        <h3 className="text-sm font-semibold text-slate-900">Common Report Controls</h3>
-
-        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-7">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-600">Template</span>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-12">
+          <div className="xl:col-span-3">
+            <label className="block text-xs font-medium text-slate-700">Template</label>
             <select
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
               value={draftFilters.template}
-              onChange={(event) =>
+              onChange={(e) =>
                 setDraftFilters((prev) => ({
                   ...prev,
-                  template: event.target.value as ReportTemplateKey,
+                  template: e.target.value as ReportTemplateKey,
                 }))
               }
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             >
               <option value="selling">Selling Report</option>
               <option value="due">Due Report</option>
@@ -1291,236 +1269,207 @@ export default function ReportsPage() {
               <option value="customer">Customer Report</option>
               <option value="profit">Profit Report</option>
             </select>
-          </label>
+          </div>
 
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-600">Preset</span>
-            <select
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-              value={draftFilters.preset}
-              onChange={(event) => {
-                const preset = event.target.value as RangePreset;
-                if (preset === "custom") {
-                  setDraftFilters((prev) => ({
-                    ...prev,
-                    preset,
-                  }));
-                  return;
-                }
-                applyPreset(preset);
-              }}
-            >
-              <option value="today">Daily</option>
-              <option value="yesterday">Yesterday</option>
-              <option value="last_week">Last Week</option>
-              <option value="last_month">Last Month</option>
-              <option value="last_year">Last Year</option>
-              <option value="alltime">All Time</option>
-              <option value="custom">Custom</option>
-            </select>
-          </label>
-
-          <Input
-            label="From"
-            type="text"
-            inputMode="numeric"
-            placeholder="DD-MM-YYYY"
-            value={fromDisplayInput}
-            onChange={(event) => {
-              setFromDisplayInput(event.target.value);
-              setDraftFilters((prev) => ({
-                ...prev,
-                preset: "custom",
-              }));
-            }}
-            onBlur={() => {
-              const parsed = parseDisplayDateInput(fromDisplayInput);
-              if (!parsed) {
-                return;
-              }
-
-              setFromDisplayInput(formatDate(parsed));
-
-              setDraftFilters((prev) => ({
-                ...prev,
-                preset: "custom",
-                from: parsed,
-              }));
-            }}
-          />
-
-          <Input
-            label="To"
-            type="text"
-            inputMode="numeric"
-            placeholder="DD-MM-YYYY"
-            value={toDisplayInput}
-            onChange={(event) => {
-              setToDisplayInput(event.target.value);
-              setDraftFilters((prev) => ({
-                ...prev,
-                preset: "custom",
-              }));
-            }}
-            onBlur={() => {
-              const parsed = parseDisplayDateInput(toDisplayInput);
-              if (!parsed) {
-                return;
-              }
-
-              setToDisplayInput(formatDate(parsed));
-
-              setDraftFilters((prev) => ({
-                ...prev,
-                preset: "custom",
-                to: parsed,
-              }));
-            }}
-          />
-
-          {showCustomGroupByControl ? (
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-slate-600">Group By (Custom)</span>
-              <select
-                className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-                value={draftFilters.groupBy}
-                onChange={(event) =>
-                  setDraftFilters((prev) => ({
-                    ...prev,
-                    groupBy: event.target.value as GroupBy,
-                  }))
-                }
-              >
-                <option value="day">Day</option>
-                <option value="month">Month</option>
-              </select>
-            </label>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-slate-600">Group By Rule</span>
-              <div className="flex h-10 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-600">
-                {draftFilters.groupBy === "day"
-                  ? "Auto: Day-wise"
-                  : "Auto: Month-wise"}
-              </div>
-            </div>
-          )}
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-600">Rows Per Page</span>
-            <select
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-              value={String(draftFilters.pageSize)}
-              onChange={(event) =>
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">From Date</label>
+            <input
+              type="date"
+              value={draftFilters.from}
+              onChange={(e) =>
                 setDraftFilters((prev) => ({
                   ...prev,
-                  pageSize: Number(event.target.value),
+                  preset: "custom",
+                  from: e.target.value,
                 }))
               }
-            >
-              <option value="10">10</option>
-              <option value="20">20</option>
-              <option value="30">30</option>
-              <option value="50">50</option>
-              <option value="100">100</option>
-            </select>
-          </label>
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
 
-          <div className="flex items-end gap-2">
-            <Button className="w-full" onClick={handleGenerate}>
-              Generate
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">To Date</label>
+            <input
+              type="date"
+              value={draftFilters.to}
+              onChange={(e) =>
+                setDraftFilters((prev) => ({
+                  ...prev,
+                  preset: "custom",
+                  to: e.target.value,
+                }))
+              }
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="xl:col-span-2">
+            <label className="block text-xs font-medium text-slate-700">Grouping</label>
+            {showCustomGroupByControl ? (
+              <select
+                value={draftFilters.groupBy}
+                onChange={(e) =>
+                  setDraftFilters((prev) => ({
+                    ...prev,
+                    groupBy: e.target.value as GroupBy,
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+              >
+                <option value="day">By Day</option>
+                <option value="month">By Month</option>
+              </select>
+            ) : (
+              <div className="mt-1 flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 text-xs text-slate-600">
+                {draftFilters.groupBy === "day" ? "Day-wise" : "Month-wise"}
+              </div>
+            )}
+          </div>
+
+          <div className="xl:col-span-3 flex items-end gap-2">
+            <Button
+              onClick={handleGenerate}
+              size="sm"
+              className="h-9 flex-1 bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+            >
+              Generate Report
             </Button>
-            <Button variant="ghost" onClick={handleReset}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleReset}
+              className="h-9 text-slate-500 hover:bg-slate-100"
+            >
               Reset
             </Button>
           </div>
         </div>
-
-        {!isDraftRangeValid ? (
-          <p className="mt-2 text-xs text-red-600">
-            Please select a valid date range.
-          </p>
-        ) : null}
-
-        <div className="mt-3 flex flex-wrap gap-2">
-          {(["today", "yesterday", "last_week", "last_month", "last_year", "alltime"] as RangePreset[]).map((preset) => (
-            <Button key={preset} size="sm" variant={draftFilters.preset === preset ? "primary" : "ghost"} onClick={() => applyPreset(preset)}>
-              {presetLabels[preset]}
-            </Button>
-          ))}
-        </div>
       </Card>
 
-      {reportLoading ? <Card className="p-5 text-sm text-slate-500">Generating report...</Card> : null}
-      {reportError ? <Card className="p-5 text-sm text-red-600">Failed to generate selected template report.</Card> : null}
+      {/* Generated Report Summary Stats */}
+      {reportLoading ? (
+        <Card className="p-8 text-center text-xs text-slate-400">
+          Generating template analysis...
+        </Card>
+      ) : null}
+      {reportError ? (
+        <Card className="p-8 text-center text-xs text-rose-600">
+          Failed to generate report. Check your access permissions.
+        </Card>
+      ) : null}
 
       {reportData ? (
         <>
-          <div className={`grid gap-3 sm:grid-cols-2 ${getSummaryItemsForTemplate(appliedFilters.template, reportData.summary).length <= 4 ? "xl:grid-cols-4" : "xl:grid-cols-4"}`}>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {getSummaryItemsForTemplate(appliedFilters.template, reportData.summary).map((item, i) => (
               <StatCard key={i} title={item.label} value={item.value} accent={item.accent} />
             ))}
           </div>
 
+          {/* Main Report Table */}
           <Card className="overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">{reportData.table.title}</h3>
-                <p className="text-xs text-slate-500">
-                  Range: {formatDate(appliedFilters.from)} to {formatDate(appliedFilters.to)} | Group by: {appliedFilters.groupBy} | Generated: {formatDateTime(generatedAt)}
+            <div className="border-b border-slate-100 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-bold tracking-tight text-slate-900">
+                    {reportData.table.title}
+                  </h3>
+                  <Badge variant="slate" size="sm">
+                    {reportData.pagination.total_rows} Rows
+                  </Badge>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Period: {formatDate(appliedFilters.from)} &ndash; {formatDate(appliedFilters.to)} &bull; Grouped by {appliedFilters.groupBy === "day" ? "Day" : "Month"}
                 </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handlePrint}
+                  className="border-slate-200 bg-white hover:bg-slate-50 shadow-2xs text-xs font-medium"
+                >
+                  <Printer size={13} />
+                  Print
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleExportPdf}
+                  className="border-slate-200 bg-white hover:bg-slate-50 shadow-2xs text-xs font-medium"
+                >
+                  <FileText size={13} />
+                  Export PDF
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleExportExcel}
+                  className="border-slate-200 bg-white hover:bg-slate-50 shadow-2xs text-xs font-medium"
+                >
+                  <FileSpreadsheet size={13} />
+                  Export Excel
+                </Button>
               </div>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                   <tr>
-                    {reportData.table.columns.map((column) => (
-                      <th
-                        key={column}
-                        className={
-                          column.toLowerCase().includes("amount") ||
-                          column.toLowerCase().includes("profit") ||
-                          column.toLowerCase().includes("sales") ||
-                          column.toLowerCase().includes("margin") ||
-                          column.toLowerCase().includes("due") ||
-                          column.toLowerCase().includes("paying") ||
-                          column.toLowerCase().includes("paid")
-                            ? "px-3 py-2 text-right"
-                            : "px-3 py-2 text-left"
-                        }
-                      >
-                        {column}
-                      </th>
-                    ))}
+                    {reportData.table.columns.map((column) => {
+                      const isNumeric =
+                        column.toLowerCase().includes("amount") ||
+                        column.toLowerCase().includes("profit") ||
+                        column.toLowerCase().includes("sales") ||
+                        column.toLowerCase().includes("margin") ||
+                        column.toLowerCase().includes("due") ||
+                        column.toLowerCase().includes("paying") ||
+                        column.toLowerCase().includes("paid");
+
+                      return (
+                        <th
+                          key={column}
+                          className={`p-3 ${isNumeric ? "text-right" : "text-left"}`}
+                        >
+                          {column}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-100">
                   {reportData.table.rows.length === 0 ? (
                     <tr>
-                      <td className="px-3 py-8 text-center text-slate-500" colSpan={reportData.table.columns.length}>
-                        No data available in this range.
+                      <td
+                        colSpan={reportData.table.columns.length}
+                        className="p-8 text-center text-slate-400"
+                      >
+                        No data available for this date range.
                       </td>
                     </tr>
                   ) : (
                     reportData.table.rows.map((row, index) => (
-                      <tr key={`${reportData.table.key}-${index}`} className="border-t border-slate-100">
+                      <tr key={`${reportData.table.key}-${index}`} className="hover:bg-slate-50/60 transition-colors">
                         {reportData.table.columns.map((column) => {
                           const value = row[column] ?? "";
-                          const alignClass =
+                          const isNumeric =
                             column.toLowerCase().includes("amount") ||
                             column.toLowerCase().includes("profit") ||
                             column.toLowerCase().includes("sales") ||
                             column.toLowerCase().includes("margin") ||
                             column.toLowerCase().includes("due") ||
                             column.toLowerCase().includes("paying") ||
-                            column.toLowerCase().includes("paid")
-                              ? "px-3 py-2 text-right tabular-nums"
-                              : "px-3 py-2 text-left";
+                            column.toLowerCase().includes("paid");
 
                           return (
-                            <td key={`${reportData.table.key}-${index}-${column}`} className={alignClass}>
+                            <td
+                              key={`${reportData.table.key}-${index}-${column}`}
+                              className={`p-3 ${
+                                isNumeric ? "text-right font-mono tabular-nums text-slate-900" : "text-left text-slate-700"
+                              }`}
+                            >
                               {formatCellValue(column, value)}
                             </td>
                           );
@@ -1532,22 +1481,23 @@ export default function ReportsPage() {
               </table>
             </div>
 
-            <div className="flex flex-col gap-3 border-t border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs text-slate-500">
-                Showing {reportData.table.rows.length} of {reportData.pagination.total_rows} rows. Page {reportData.pagination.page} of {reportData.pagination.total_pages}
-              </p>
-              <div className="flex gap-2">
+            {/* Pagination footer */}
+            <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
+              <span>
+                Page {reportData.pagination.page} of {reportData.pagination.total_pages}
+              </span>
+              <div className="flex gap-1">
                 <Button
-                  size="sm"
-                  variant="ghost"
+                  size="xs"
+                  variant="secondary"
                   disabled={!reportData.pagination.has_prev}
                   onClick={() => setTablePage((prev) => Math.max(prev - 1, 1))}
                 >
                   Previous
                 </Button>
                 <Button
-                  size="sm"
-                  variant="ghost"
+                  size="xs"
+                  variant="secondary"
                   disabled={!reportData.pagination.has_next}
                   onClick={() => setTablePage((prev) => prev + 1)}
                 >
@@ -1556,105 +1506,74 @@ export default function ReportsPage() {
               </div>
             </div>
           </Card>
-
-          {reportData.extra_tables.map((table) => (
-            <Card key={table.key} className="overflow-hidden">
-              <div className="border-b border-slate-200 px-4 py-3">
-                <h3 className="text-sm font-semibold text-slate-900">{table.title}</h3>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                    <tr>
-                      {table.columns.map((column) => (
-                        <th key={column} className="px-3 py-2 text-left">
-                          {column}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {table.rows.length === 0 ? (
-                      <tr>
-                        <td className="px-3 py-8 text-center text-slate-500" colSpan={table.columns.length}>
-                          No data in this table.
-                        </td>
-                      </tr>
-                    ) : (
-                      table.rows.map((row, rowIndex) => (
-                        <tr key={`${table.key}-${rowIndex}`} className="border-t border-slate-100">
-                          {table.columns.map((column) => (
-                            <td key={`${table.key}-${rowIndex}-${column}`} className="px-3 py-2">
-                              {formatCellValue(column, row[column] ?? "")}
-                            </td>
-                          ))}
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          ))}
         </>
       ) : null}
 
-      <Card className="p-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-slate-900">Special Summary Section</h3>
-            <p className="text-sm text-slate-500">
-              Click a template card to open full preview in a new tab, then print or export from that page.
-            </p>
-          </div>
+      {/* Quick Launch Special Summary Cards */}
+      <Card className="p-4 space-y-4">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+            Pre-Formatted Executive Summary Reports
+          </h3>
+          <p className="text-xs text-slate-500">
+            Open comprehensive multi-dimensional reports in a new printable preview window
+          </p>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {specialCards.map((card) => (
             <button
               key={card.key}
               type="button"
               onClick={() => handleGenerateSpecialReport(card.key)}
-              className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+              className="group rounded-xl border border-slate-200/90 bg-slate-50/40 p-3.5 text-left transition hover:border-slate-900 hover:bg-white hover:shadow-xs"
             >
-              <p className="text-sm font-semibold text-slate-900">{card.title}</p>
-              <p className="mt-1 text-xs text-slate-500">Click to generate</p>
+              <p className="text-xs font-bold text-slate-900 group-hover:text-slate-900">
+                {card.title}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                Generate instant snapshot &rarr;
+              </p>
             </button>
           ))}
         </div>
 
         {showSpecialCustomRange ? (
-          <div className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-4">
-            <Input
-              label="Custom From"
-              type="text"
-              inputMode="numeric"
-              placeholder="DD-MM-YYYY"
-              value={specialCustomFromInput}
-              onChange={(event) => setSpecialCustomFromInput(event.target.value)}
-            />
-            <Input
-              label="Custom To"
-              type="text"
-              inputMode="numeric"
-              placeholder="DD-MM-YYYY"
-              value={specialCustomToInput}
-              onChange={(event) => setSpecialCustomToInput(event.target.value)}
-            />
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-slate-600">Group By</span>
+          <div className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 md:grid-cols-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Custom From</label>
+              <input
+                type="date"
+                value={specialCustomFrom}
+                onChange={(e) => setSpecialCustomFrom(e.target.value)}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Custom To</label>
+              <input
+                type="date"
+                value={specialCustomTo}
+                onChange={(e) => setSpecialCustomTo(e.target.value)}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Group By</label>
               <select
-                className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
                 value={specialCustomGroupBy}
-                onChange={(event) => setSpecialCustomGroupBy(event.target.value as GroupBy)}
+                onChange={(e) => setSpecialCustomGroupBy(e.target.value as GroupBy)}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
               >
-                <option value="day">Day</option>
-                <option value="month">Month</option>
+                <option value="day">By Day</option>
+                <option value="month">By Month</option>
               </select>
-            </label>
+            </div>
             <div className="flex items-end">
-              <Button className="w-full" onClick={handleOpenSpecialCustomReport}>
+              <Button
+                className="h-9 w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+                onClick={handleOpenSpecialCustomReport}
+              >
                 Open Custom Report
               </Button>
             </div>
@@ -1664,3 +1583,4 @@ export default function ReportsPage() {
     </div>
   );
 }
+

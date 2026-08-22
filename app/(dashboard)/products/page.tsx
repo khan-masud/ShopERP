@@ -2,14 +2,29 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Boxes,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  DollarSign,
+  Package,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import { z } from "zod";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
+import { SlideOver } from "@/components/ui/SlideOver";
 import { StatCard } from "@/components/ui/StatCard";
 import { formatTaka } from "@/lib/utils";
 
@@ -39,14 +54,14 @@ type Product = {
 };
 
 const createProductSchema = z.object({
-  name: z.string().min(2),
+  name: z.string().min(2, "Product name must be at least 2 characters"),
   category: z.enum(categories),
   sku: z.string().optional(),
-  unit: z.string().min(1),
-  buy_price: z.number().nonnegative(),
-  sell_price: z.number().positive(),
-  stock: z.number().int().nonnegative(),
-  min_stock: z.number().int().nonnegative(),
+  unit: z.string().min(1, "Unit is required"),
+  buy_price: z.number().nonnegative("Buy price must be non-negative"),
+  sell_price: z.number().positive("Sell price must be positive"),
+  stock: z.number().int().nonnegative("Stock must be non-negative"),
+  min_stock: z.number().int().nonnegative("Min stock must be non-negative"),
   supplier: z.string().optional(),
   expiry_date: z.string().optional(),
 });
@@ -124,17 +139,13 @@ export default function ProductsPage() {
   const [expiryStatus, setExpiryStatus] = useState<ExpiryStatusFilter>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [showCreate, setShowCreate] = useState(false);
+  const [showDrawer, setShowDrawer] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
 
-  const {
-    data,
-    isLoading,
-    isError,
-  } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["products", search, category, stockStatus, expiryStatus, page, pageSize],
     queryFn: () => fetchProducts(search, category, stockStatus, expiryStatus, page, pageSize),
   });
@@ -157,12 +168,6 @@ export default function ProductsPage() {
   const stockOutCount = summaryData?.summary.stock_out_count ?? 0;
   const expiringSoonCount = summaryData?.summary.expiring_soon_count ?? 0;
   const totalProductValue = summaryData?.summary.total_product_value ?? 0;
-  const showingFrom =
-    pagination.total_count === 0 ? 0 : (pagination.page - 1) * pagination.page_size + 1;
-  const showingTo =
-    pagination.total_count === 0
-      ? 0
-      : Math.min(pagination.page * pagination.page_size, pagination.total_count);
 
   const form = useForm<CreateProductValues>({
     resolver: zodResolver(createProductSchema),
@@ -175,32 +180,20 @@ export default function ProductsPage() {
     mutationFn: async (values: CreateProductValues) => {
       const res = await fetch("/api/products", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(values),
       });
 
-      const payload = (await res.json()) as {
-        success: boolean;
-        message?: string;
-      };
-
-      if (!res.ok || !payload.success) {
-        throw new Error(payload.message ?? "Failed to create product");
-      }
+      const payload = (await res.json()) as { success: boolean; message?: string };
+      if (!res.ok || !payload.success) throw new Error(payload.message ?? "Failed to create product");
     },
     onSuccess: () => {
-      toast.success("Product added successfully");
-      setShowCreate(false);
-      setEditingProduct(null);
-      form.reset(defaultProductFormValues);
+      toast.success("Product created successfully");
+      closeDrawer();
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["products-summary-static"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const updateMutation = useMutation({
@@ -213,84 +206,52 @@ export default function ProductsPage() {
     }) => {
       const res = await fetch(`/api/products/${productId}`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(values),
       });
 
-      const payload = (await res.json()) as {
-        success: boolean;
-        message?: string;
-      };
-
-      if (!res.ok || !payload.success) {
-        throw new Error(payload.message ?? "Failed to update product");
-      }
+      const payload = (await res.json()) as { success: boolean; message?: string };
+      if (!res.ok || !payload.success) throw new Error(payload.message ?? "Failed to update product");
     },
     onSuccess: () => {
       toast.success("Product updated successfully");
-      setShowCreate(false);
-      setEditingProduct(null);
-      form.reset(defaultProductFormValues);
+      closeDrawer();
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["products-summary-static"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (productId: string) => {
-      const res = await fetch(`/api/products/${productId}`, {
-        method: "DELETE",
-      });
-
-      const payload = (await res.json()) as {
-        success: boolean;
-        message?: string;
-      };
-
-      if (!res.ok || !payload.success) {
-        throw new Error(payload.message ?? "Failed to delete product");
-      }
+      const res = await fetch(`/api/products/${productId}`, { method: "DELETE" });
+      const payload = (await res.json()) as { success: boolean; message?: string };
+      if (!res.ok || !payload.success) throw new Error(payload.message ?? "Failed to delete product");
     },
     onSuccess: (_data, productId) => {
       toast.success("Product deleted successfully");
-
-      if (editingProduct?.id === productId) {
-        closeForm();
-      }
-
+      if (editingProduct?.id === productId) closeDrawer();
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["products-summary-static"] });
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
-    onSettled: () => {
-      setDeletingProductId(null);
-    },
+    onError: (error: Error) => toast.error(error.message),
+    onSettled: () => setDeletingProductId(null),
   });
 
   function toDateInputValue(value: string | null) {
-    if (!value) {
-      return "";
-    }
-
+    if (!value) return "";
     return value.slice(0, 10);
   }
 
-  function openCreateForm() {
+  function openCreateDrawer() {
     setEditingProduct(null);
     form.reset(defaultProductFormValues);
-    setShowCreate((prev) => !prev);
+    setShowDrawer(true);
   }
 
-  function openEditForm(product: Product) {
+  function openEditDrawer(product: Product) {
     setEditingProduct(product);
-    setShowCreate(true);
+    setShowDrawer(true);
     form.reset({
       name: product.name,
       category: product.category,
@@ -305,50 +266,22 @@ export default function ProductsPage() {
     });
   }
 
-  function closeForm() {
-    setShowCreate(false);
+  function closeDrawer() {
+    setShowDrawer(false);
     setEditingProduct(null);
     form.reset(defaultProductFormValues);
   }
 
   function handleDeleteProduct(product: Product) {
-    const shouldDelete = window.confirm(`Delete product \"${product.name}\"?`);
-    if (!shouldDelete) {
-      return;
-    }
-
+    if (!window.confirm(`Delete product "${product.name}"?`)) return;
     setDeletingProductId(product.id);
     deleteMutation.mutate(product.id);
-  }
-
-  function applyStockStatusCardFilter(nextStockStatus: StockStatusFilter) {
-    setStockStatus(nextStockStatus);
-    setExpiryStatus("all");
-    setPage(1);
-  }
-
-  function handleTotalProductsCardClick() {
-    applyStockStatusCardFilter("all");
-  }
-
-  function handleLowStockCardClick() {
-    applyStockStatusCardFilter(stockStatus === "low_stock" ? "all" : "low_stock");
-  }
-
-  function handleOutOfStockCardClick() {
-    applyStockStatusCardFilter(stockStatus === "out_of_stock" ? "all" : "out_of_stock");
-  }
-
-  function handleExpiringSoonCardClick() {
-    setStockStatus("all");
-    setExpiryStatus((prev) => (prev === "expiring_30d" ? "all" : "expiring_30d"));
-    setPage(1);
   }
 
   async function copySku(sku: string) {
     try {
       await navigator.clipboard.writeText(sku);
-      toast.success("SKU copied");
+      toast.success("SKU copied to clipboard");
     } catch {
       toast.error("Failed to copy SKU");
     }
@@ -356,377 +289,492 @@ export default function ProductsPage() {
 
   function getExpiryBadge(expiryDate: string | null) {
     if (!expiryDate) return null;
-
     const expiry = new Date(expiryDate);
     const now = new Date();
     const daysLeft = Math.ceil((expiry.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 
-    if (daysLeft < 0) {
-      return <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">Expired</span>;
-    }
-
-    if (daysLeft <= 30) {
-      return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700">
-          {daysLeft}d left
-        </span>
-      );
-    }
-
-    return null;
+    if (daysLeft < 0) return <Badge variant="danger">Expired</Badge>;
+    if (daysLeft <= 30) return <Badge variant="warning" dot>{daysLeft}d left</Badge>;
+    return <span className="text-[11px] text-slate-500">{expiry.toLocaleDateString()}</span>;
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <button
-          type="button"
-          onClick={handleTotalProductsCardClick}
-          className="rounded-xl text-left transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-          aria-pressed={stockStatus === "all" && expiryStatus === "all"}
-          title="Show all products"
+        <div
+          onClick={() => {
+            setStockStatus("all");
+            setExpiryStatus("all");
+            setPage(1);
+          }}
+          className="cursor-pointer"
         >
           <StatCard
-            title="Total Products"
+            title="Total SKUs"
             value={String(totalProductsCount)}
-            accent="blue"
-            hint={stockStatus === "all" && expiryStatus === "all" ? "Filter active" : "Click to filter"}
+            accent="slate"
+            icon={<Boxes size={15} />}
+            hint={stockStatus === "all" && expiryStatus === "all" ? "Showing all" : "Click to view all"}
           />
-        </button>
-        <button
-          type="button"
-          onClick={handleLowStockCardClick}
-          className="rounded-xl text-left transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-          aria-pressed={stockStatus === "low_stock"}
-          title={stockStatus === "low_stock" ? "Show all products" : "Show low stock products"}
+        </div>
+
+        <div
+          onClick={() => {
+            setStockStatus((prev) => (prev === "low_stock" ? "all" : "low_stock"));
+            setPage(1);
+          }}
+          className="cursor-pointer"
         >
           <StatCard
             title="Low Stock"
             value={String(lowStockCount)}
             accent="orange"
-            hint={stockStatus === "low_stock" ? "Filter active" : "Click to filter"}
+            icon={<AlertTriangle size={15} />}
+            hint={stockStatus === "low_stock" ? "Filter active" : "At or below min stock"}
           />
-        </button>
-        <button
-          type="button"
-          onClick={handleOutOfStockCardClick}
-          className="rounded-xl text-left transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
-          aria-pressed={stockStatus === "out_of_stock"}
-          title={stockStatus === "out_of_stock" ? "Show all products" : "Show out of stock products"}
+        </div>
+
+        <div
+          onClick={() => {
+            setStockStatus((prev) => (prev === "out_of_stock" ? "all" : "out_of_stock"));
+            setPage(1);
+          }}
+          className="cursor-pointer"
         >
           <StatCard
             title="Out of Stock"
             value={String(stockOutCount)}
-            accent="red"
-            hint={stockStatus === "out_of_stock" ? "Filter active" : "Click to filter"}
+            accent={stockOutCount > 0 ? "red" : "slate"}
+            icon={<Package size={15} />}
+            hint={stockStatus === "out_of_stock" ? "Filter active" : "0 stock remaining"}
           />
-        </button>
-        <button
-          type="button"
-          onClick={handleExpiringSoonCardClick}
-          className="rounded-xl text-left transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-          aria-pressed={expiryStatus === "expiring_30d"}
-          title={
-            expiryStatus === "expiring_30d"
-              ? "Show all products"
-              : "Show products expiring within 30 days"
-          }
+        </div>
+
+        <div
+          onClick={() => {
+            setExpiryStatus((prev) => (prev === "expiring_30d" ? "all" : "expiring_30d"));
+            setPage(1);
+          }}
+          className="cursor-pointer"
         >
           <StatCard
-            title="Expiring in 30 Days"
+            title="Expiring Soon"
             value={String(expiringSoonCount)}
             accent="orange"
-            hint={expiryStatus === "expiring_30d" ? "Filter active" : "Click to filter"}
+            icon={<Calendar size={15} />}
+            hint={expiryStatus === "expiring_30d" ? "Filter active" : "Expiring in <=30 days"}
           />
-        </button>
-        <StatCard title="Total Product Value" value={formatTaka(totalProductValue)} accent="green" />
+        </div>
+
+        <StatCard
+          title="Stock Valuation"
+          value={formatTaka(totalProductValue)}
+          accent="green"
+          icon={<DollarSign size={15} />}
+          hint="Inventory purchase value"
+        />
       </div>
 
-      {showCreate ? (
-        <Card className="p-4">
-          <form
-            className="grid gap-3 md:grid-cols-2 xl:grid-cols-4"
-            onSubmit={form.handleSubmit((values) => {
-              if (editingProduct) {
-                updateMutation.mutate({ productId: editingProduct.id, values });
-                return;
-              }
-
-              createMutation.mutate(values);
-            })}
-          >
-            <div className="md:col-span-2 xl:col-span-4">
-              <h3 className="text-sm font-semibold text-slate-900">
-                {isEditMode ? "Edit Product" : "Add New Product"}
-              </h3>
-            </div>
-
-            <Input label="Name" {...form.register("name")} error={form.formState.errors.name?.message} />
-
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-slate-600">Category</span>
-              <select
-                className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-                {...form.register("category")}
-              >
-                {categories.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <Input label="SKU (optional)" {...form.register("sku")} />
-            <Input label="Unit" {...form.register("unit")} />
-            <Input
-              label="Buy Price"
-              type="number"
-              step="0.01"
-              {...form.register("buy_price", { valueAsNumber: true })}
-            />
-            <Input
-              label="Sell Price"
-              type="number"
-              step="0.01"
-              {...form.register("sell_price", { valueAsNumber: true })}
-            />
-            <Input
-              label="Stock"
-              type="number"
-              disabled={isEditMode}
-              {...form.register("stock", { valueAsNumber: true })}
-            />
-            <Input
-              label="Min Stock"
-              type="number"
-              {...form.register("min_stock", { valueAsNumber: true })}
-            />
-            <Input label="Supplier" {...form.register("supplier")} />
-            <Input label="Expiry Date" type="date" {...form.register("expiry_date")} />
-
-            <div className="md:col-span-2 xl:col-span-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="submit" disabled={createMutation.isPending || updateMutation.isPending}>
-                  {createMutation.isPending || updateMutation.isPending
-                    ? isEditMode
-                      ? "Updating..."
-                      : "Adding..."
-                    : isEditMode
-                      ? "Update Product"
-                      : "Save Product"}
-                </Button>
-                <Button
+      <Card className="overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <div className="relative min-w-[220px] flex-1">
+              <Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Filter by name or SKU..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 pl-8 pr-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+              />
+              {search ? (
+                <button
                   type="button"
-                  variant="secondary"
-                  onClick={closeForm}
-                  disabled={createMutation.isPending || updateMutation.isPending}
+                  onClick={() => {
+                    setSearch("");
+                    setPage(1);
+                  }}
+                  className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
                 >
-                  Cancel
-                </Button>
-              </div>
+                  <X size={13} />
+                </button>
+              ) : null}
             </div>
-          </form>
-        </Card>
-      ) : null}
 
-      <Card className="p-4">
-        <div className="mb-3 grid gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-center">
-          <Input
-            placeholder="Search by name or SKU"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-          />
-          <label className="flex flex-col">
             <select
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-              aria-label="Category"
               value={category}
-              onChange={(event) => {
-                setCategory(event.target.value);
+              onChange={(e) => {
+                setCategory(e.target.value);
                 setPage(1);
               }}
+              className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-700 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
             >
-              <option value="">All</option>
-              {categories.map((item) => (
-                <option key={item} value={item}>
-                  {item}
+              <option value="">All Categories</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
                 </option>
               ))}
             </select>
-          </label>
-          <label className="flex flex-col">
+
             <select
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-              aria-label="Stock status"
               value={stockStatus}
-              onChange={(event) => {
-                setStockStatus(event.target.value as StockStatusFilter);
+              onChange={(e) => {
+                setStockStatus(e.target.value as StockStatusFilter);
                 setPage(1);
               }}
+              className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-700 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
             >
-              <option value="all">All stock</option>
-              <option value="low_stock">Low stock</option>
-              <option value="out_of_stock">Out of stock</option>
+              <option value="all">All Inventory</option>
+              <option value="low_stock">Low Stock Only</option>
+              <option value="out_of_stock">Out of Stock Only</option>
             </select>
-          </label>
-          <Button onClick={openCreateForm} className="h-10 w-full gap-1.5 lg:w-auto">
+          </div>
+
+          <Button
+            onClick={openCreateDrawer}
+            variant="primary"
+            size="sm"
+            className="bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs shrink-0"
+          >
             <Plus size={14} />
-            {showCreate && !isEditMode ? "Close Form" : "Add Product"}
+            Add Product
           </Button>
         </div>
 
-        {isLoading ? <div className="py-8 text-sm text-slate-500">Loading products...</div> : null}
-        {isError ? (
-          <div className="py-8 text-sm text-red-600">Failed to load products. Please check permissions.</div>
-        ) : null}
-
-        {!isLoading && !isError ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-xs">
+            <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+              <tr>
+                <th className="p-3 text-left">Product Name</th>
+                <th className="p-3 text-left">SKU Code</th>
+                <th className="p-3 text-left">Category</th>
+                <th className="p-3 text-right">Cost Price</th>
+                <th className="p-3 text-right">Selling Price</th>
+                <th className="p-3 text-right">Stock Level</th>
+                <th className="p-3 text-left">Expiry</th>
+                <th className="p-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {isLoading ? (
                 <tr>
-                  <th className="px-3 py-2 text-left">Name</th>
-                  <th className="px-3 py-2 text-left">SKU</th>
-                  <th className="px-3 py-2 text-left">Category</th>
-                  <th className="px-3 py-2 text-right">Buy</th>
-                  <th className="px-3 py-2 text-right">Sell</th>
-                  <th className="px-3 py-2 text-right">Stock</th>
-                  <th className="px-2 py-2 text-left">Expiry</th>
-                  <th className="px-1 py-2 text-left whitespace-nowrap">Action</th>
+                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                    Loading inventory catalog...
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {products.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-6 text-center text-slate-500" colSpan={8}>
-                      No products found
-                    </td>
-                  </tr>
-                ) : (
-                  products.map((item) => (
-                    <tr
-                      key={item.id}
-                      className={
-                        item.stock <= item.min_stock
-                          ? "border-t border-slate-100 bg-orange-50/70"
-                          : "border-t border-slate-100"
-                      }
-                    >
-                      <td className="px-3 py-2 font-medium text-slate-900">{item.name}</td>
-                      <td className="px-3 py-2">
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs"
-                          onClick={() => copySku(item.sku)}
-                        >
-                          {item.sku}
-                          <Copy size={12} />
-                        </button>
+              ) : isError ? (
+                <tr>
+                  <td colSpan={8} className="p-8 text-center text-rose-500">
+                    Failed to fetch product records.
+                  </td>
+                </tr>
+              ) : products.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                    No products matched your search or filters.
+                  </td>
+                </tr>
+              ) : (
+                products.map((product) => {
+                  const isStockOut = product.stock <= 0;
+                  const isLowStock = product.stock > 0 && product.stock <= product.min_stock;
+
+                  return (
+                    <tr key={product.id} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="p-3">
+                        <p className="font-semibold text-slate-900">{product.name}</p>
+                        {product.supplier ? (
+                          <p className="text-[10px] text-slate-400">Supplier: {product.supplier}</p>
+                        ) : null}
                       </td>
-                      <td className="px-3 py-2 text-slate-600">{item.category}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatTaka(item.buy_price)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatTaka(item.sell_price)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        <span
-                          className={
-                            item.stock <= item.min_stock
-                              ? "font-semibold text-amber-700"
-                              : "text-slate-800"
-                          }
-                        >
-                          {item.stock}
-                        </span>
+
+                      <td className="p-3">
+                        <div className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 bg-slate-100/80 px-2 py-0.5 rounded">
+                          <span>{product.sku}</span>
+                          <button
+                            type="button"
+                            onClick={() => copySku(product.sku)}
+                            className="text-slate-400 hover:text-slate-700"
+                            title="Copy SKU"
+                          >
+                            <Copy size={11} />
+                          </button>
+                        </div>
                       </td>
-                      <td className="px-2 py-2">{getExpiryBadge(item.expiry_date)}</td>
-                      <td className="px-1 py-2 whitespace-nowrap">
+
+                      <td className="p-3 text-slate-600 font-medium">{product.category}</td>
+                      <td className="p-3 text-right font-medium text-slate-600 tabular-nums">
+                        {formatTaka(product.buy_price)}
+                      </td>
+                      <td className="p-3 text-right font-bold text-slate-900 tabular-nums">
+                        {formatTaka(product.sell_price)}
+                      </td>
+
+                      <td className="p-3 text-right">
+                        {isStockOut ? (
+                          <Badge variant="danger" size="sm">
+                            Stock Out
+                          </Badge>
+                        ) : isLowStock ? (
+                          <Badge variant="warning" size="sm" dot>
+                            {product.stock} {product.unit} (Low)
+                          </Badge>
+                        ) : (
+                          <span className="font-medium text-slate-800 tabular-nums">
+                            {product.stock} {product.unit}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="p-3">{getExpiryBadge(product.expiry_date) || "-"}</td>
+
+                      <td className="p-3 text-right">
                         <div className="inline-flex items-center gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => openEditForm(item)}
-                            disabled={deleteMutation.isPending && deletingProductId === item.id}
-                            className="h-9 w-9 border border-slate-200 bg-slate-100 p-0 text-slate-700 hover:bg-slate-200"
-                            aria-label={`Edit ${item.name}`}
-                            title="Edit"
+                          <button
+                            type="button"
+                            onClick={() => openEditDrawer(product)}
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                            title="Edit product"
                           >
-                            <Pencil size={16} />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleDeleteProduct(item)}
-                            disabled={deleteMutation.isPending && deletingProductId === item.id}
-                            className="h-9 w-9 border border-slate-200 bg-slate-100 p-0 text-slate-700 hover:bg-slate-200"
-                            aria-label={`Delete ${item.name}`}
-                            title="Delete"
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(product)}
+                            disabled={deletingProductId === product.id}
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors disabled:opacity-50"
+                            title="Delete product"
                           >
-                            <Trash2 size={16} />
-                          </Button>
+                            <Trash2 size={13} />
+                          </button>
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
 
-        {!isLoading && !isError ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
-            <p className="text-xs text-slate-600">
-              Showing {showingFrom}-{showingTo} of {pagination.total_count}
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 p-4 text-xs text-slate-500">
+          <span>
+            Showing {products.length} of {pagination.total_count} products
+          </span>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                <span>Rows</span>
-                <select
-                  className="h-8 rounded-md border border-slate-300 px-2 text-xs"
-                  value={String(pagination.page_size)}
-                  onChange={(event) => {
-                    setPageSize(Number(event.target.value));
-                    setPage(1);
-                  }}
-                >
-                  <option value="10">10</option>
-                  <option value="25">25</option>
-                  <option value="50">50</option>
-                  <option value="100">100</option>
-                </select>
-              </label>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-slate-500">
+              <span>Per page:</span>
+              <select
+                value={String(pageSize)}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-700"
+              >
+                <option value="15">15</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
 
+            <div className="flex items-center gap-1">
               <Button
-                size="sm"
+                size="xs"
                 variant="secondary"
                 onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
-                disabled={pagination.page <= 1}
+                disabled={page <= 1}
               >
-                Previous
+                <ChevronLeft size={13} />
+                Prev
               </Button>
-
-              <span className="min-w-24 text-center text-xs text-slate-600">
-                Page {pagination.page} of {pagination.total_pages}
+              <span className="px-2 text-xs font-medium text-slate-700">
+                {page} / {pagination.total_pages}
               </span>
-
               <Button
-                size="sm"
+                size="xs"
                 variant="secondary"
-                onClick={() =>
-                  setPage((prev) => Math.min(prev + 1, pagination.total_pages))
-                }
-                disabled={pagination.page >= pagination.total_pages}
+                onClick={() => setPage((prev) => Math.min(prev + 1, pagination.total_pages))}
+                disabled={page >= pagination.total_pages}
               >
                 Next
+                <ChevronRight size={13} />
               </Button>
             </div>
           </div>
-        ) : null}
+        </div>
       </Card>
+
+      <SlideOver
+        isOpen={showDrawer}
+        onClose={closeDrawer}
+        title={isEditMode ? "Edit Product" : "Add New Product"}
+        description={
+          isEditMode
+            ? "Update pricing, category, and minimum stock threshold."
+            : "Fill in product specifications to add to inventory."
+        }
+      >
+        <form
+          className="space-y-4"
+          onSubmit={form.handleSubmit((values) => {
+            if (editingProduct) {
+              updateMutation.mutate({ productId: editingProduct.id, values });
+              return;
+            }
+            createMutation.mutate(values);
+          })}
+        >
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Product Name *</label>
+            <input
+              type="text"
+              placeholder="e.g., Premium Basmati Rice 5kg"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+              {...form.register("name")}
+            />
+            {form.formState.errors.name?.message ? (
+              <p className="mt-1 text-[11px] text-rose-600">{form.formState.errors.name.message}</p>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Category *</label>
+              <select
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                {...form.register("category")}
+              >
+                {categories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Unit of Measurement *</label>
+              <input
+                type="text"
+                placeholder="pcs / kg / ltr / box"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                {...form.register("unit")}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">SKU / Barcode</label>
+              <input
+                type="text"
+                placeholder="Auto-generated if blank"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 font-mono"
+                {...form.register("sku")}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Supplier Name</label>
+              <input
+                type="text"
+                placeholder="e.g., Square Consumer"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                {...form.register("supplier")}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Buy / Cost Price (৳) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
+                {...form.register("buy_price", { valueAsNumber: true })}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Sell Price (৳) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="0.00"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
+                {...form.register("sell_price", { valueAsNumber: true })}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Initial Stock {isEditMode ? "(Use Stock module)" : "*"}
+              </label>
+              <input
+                type="number"
+                min="0"
+                disabled={isEditMode}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
+                {...form.register("stock", { valueAsNumber: true })}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">Min Stock Alert *</label>
+              <input
+                type="number"
+                min="0"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
+                {...form.register("min_stock", { valueAsNumber: true })}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">Expiry Date (Optional)</label>
+            <input
+              type="date"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+              {...form.register("expiry_date")}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={closeDrawer}
+              disabled={createMutation.isPending || updateMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              className="bg-slate-900 hover:bg-slate-800 text-white"
+              disabled={createMutation.isPending || updateMutation.isPending}
+              isLoading={createMutation.isPending || updateMutation.isPending}
+            >
+              {isEditMode ? "Save Changes" : "Create Product"}
+            </Button>
+          </div>
+        </form>
+      </SlideOver>
     </div>
   );
 }

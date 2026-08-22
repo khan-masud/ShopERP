@@ -6,16 +6,17 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import { z } from "zod";
-import { Store } from "lucide-react";
+import { Lock, Mail, ShieldCheck, Store } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { AppVersion } from "@/components/common/AppVersion";
 
 const lowStockDismissKey = "shoperp.warning.dismiss.low";
 const outOfStockDismissKey = "shoperp.warning.dismiss.out";
 
 const loginSchema = z.object({
-  email: z.string().email("Enter a valid email"),
-  password: z.string().min(8, "Password minimum 8 characters"),
+  email: z.string().email("Enter a valid work email"),
+  password: z.string().min(8, "Password must be at least 8 characters"),
 });
 
 type LoginValues = z.infer<typeof loginSchema>;
@@ -71,7 +72,7 @@ export default function LoginPage() {
       | null;
 
     if (!res.ok || !payload?.success) {
-      toast.error(payload?.message ?? "Login failed");
+      toast.error(payload?.message ?? "Invalid credentials. Please verify and try again.");
       return;
     }
 
@@ -82,7 +83,7 @@ export default function LoginPage() {
       // Ignore storage cleanup failures.
     }
 
-    toast.success("Login successful");
+    toast.success("Authentication successful");
 
     const next = new URLSearchParams(window.location.search).get("next");
     router.replace(next && next.startsWith("/") ? next : "/dashboard");
@@ -91,91 +92,103 @@ export default function LoginPage() {
 
   if (isCheckingSession) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-black">
-        <div className="rounded-xl border border-white/20 bg-white/5 px-6 py-4 text-sm text-slate-300 backdrop-blur-md">
-          Checking secure session...
+      <div className="flex min-h-screen items-center justify-center bg-slate-950">
+        <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 px-6 py-3.5 text-xs font-medium text-slate-300 shadow-xl backdrop-blur-md">
+          <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-600 border-t-white" />
+          Verifying security session...
         </div>
       </div>
     );
   }
 
   return (
-    <>
-      <style dangerouslySetInnerHTML={{
-        __html: `
-          @keyframes float-blob {
-            0% { transform: translate(0px, 0px) scale(1); }
-            33% { transform: translate(40px, -60px) scale(1.1); }
-            66% { transform: translate(-30px, 30px) scale(0.9); }
-            100% { transform: translate(0px, 0px) scale(1); }
-          }
-          .animate-float-blob {
-            animation: float-blob 10s infinite alternate ease-in-out;
-          }
-          .delay-2000 { animation-delay: 2s; }
-          .delay-4000 { animation-delay: 4s; }
-          .delay-6000 { animation-delay: 6s; }
-        `
-      }} />
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4 sm:p-6">
+      {/* Subtle Background Pattern */}
+      <div className="pointer-events-none absolute inset-0 erp-grid-bg opacity-30" />
+      <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-[700px] -translate-x-1/2 rounded-full bg-blue-600/10 blur-[130px]" />
 
-      <div className="relative flex h-screen min-h-screen items-center justify-center overflow-hidden bg-black p-6">
-        
-        {/* Animated Background Elements */}
-        <div className="pointer-events-none absolute inset-0">
-          <div className="animate-float-blob absolute -left-20 -top-20 h-96 w-96 rounded-full bg-blue-600/30 mix-blend-screen blur-[120px] filter"></div>
-          <div className="animate-float-blob delay-2000 absolute right-1/4 top-1/4 h-80 w-80 rounded-full bg-emerald-600/30 mix-blend-screen blur-[100px] filter"></div>
-          <div className="animate-float-blob delay-4000 absolute bottom-1/4 left-1/3 h-[500px] w-[500px] rounded-full bg-purple-600/30 mix-blend-screen blur-[150px] filter"></div>
-          <div className="animate-float-blob delay-6000 absolute left-1/4 top-1/2 h-72 w-72 rounded-full bg-rose-600/20 mix-blend-screen blur-[100px] filter"></div>
-        </div>
-
-        {/* Centered Login Form */}
-        <div className="relative z-10 w-full max-w-md rounded-[28px] border border-white/20 bg-white/95 p-8 shadow-[0_30px_60px_rgba(0,0,0,0.5)] backdrop-blur-2xl md:p-10">
-          <div className="mb-8 flex flex-col items-center text-center">
-            <div className="mb-6 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-950 text-white shadow-xl ring-4 ring-slate-900/5">
-              <Store size={28} />
-            </div>
-
-            <h1 className="text-2xl font-bold tracking-tight text-slate-950">Welcome to ShopERP</h1>
-            <p className="mt-2 text-sm text-slate-500">Secure Operations Console</p>
+      {/* Main Login Card */}
+      <div className="relative z-10 w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/90 p-8 shadow-2xl backdrop-blur-xl sm:p-9">
+        <div className="mb-7 flex flex-col items-center text-center">
+          <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-b from-slate-800 to-slate-900 text-white shadow-inner border border-slate-700/80">
+            <Store size={22} className="text-blue-400" />
           </div>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-            <Input
-              label="Email Address"
-              type="email"
-              autoComplete="email"
-              placeholder="owner@example.com"
-              error={errors.email?.message}
-              {...register("email")}
-            />
-            <div className="space-y-1.5">
-              <Input
-                label="Password"
+          <h1 className="text-xl font-bold tracking-tight text-white">ShopERP</h1>
+          <p className="mt-1 text-xs text-slate-400">Enterprise Retail Operations Platform</p>
+        </div>
+
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">Work Email</label>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-2.5 text-slate-500">
+                <Mail size={15} />
+              </span>
+              <input
+                type="email"
+                autoComplete="email"
+                placeholder="operator@shoperp.com"
+                className="h-10 w-full rounded-lg border border-slate-700 bg-slate-800/80 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                {...register("email")}
+              />
+            </div>
+            {errors.email?.message ? (
+              <p className="mt-1 text-[11px] font-medium text-rose-400">{errors.email.message}</p>
+            ) : null}
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">Password</label>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-2.5 text-slate-500">
+                <Lock size={15} />
+              </span>
+              <input
                 type="password"
                 autoComplete="current-password"
                 placeholder="••••••••"
-                error={errors.password?.message}
+                className="h-10 w-full rounded-lg border border-slate-700 bg-slate-800/80 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 {...register("password")}
               />
             </div>
-            <Button type="submit" className="w-full bg-slate-950 py-3 text-sm hover:bg-slate-800" size="lg" disabled={isSubmitting}>
-              {isSubmitting ? "Authenticating..." : "Secure Login"}
-            </Button>
-          </form>
-        </div>
+            {errors.password?.message ? (
+              <p className="mt-1 text-[11px] font-medium text-rose-400">{errors.password.message}</p>
+            ) : null}
+          </div>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 px-4 text-center text-xs text-slate-300">
-          Developed by{" "}
-          <a
-            href="https://facebook.com/abdullahalmasud.khan.1"
-            target="_blank"
-            rel="noreferrer"
-            className="pointer-events-auto font-medium text-blue-400 hover:text-blue-300 hover:underline"
-          >
-            Abdullah Al Masud
-          </a>
+          <div className="pt-1">
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              className="w-full bg-blue-600 font-semibold text-white hover:bg-blue-500 shadow-md"
+              disabled={isSubmitting}
+              isLoading={isSubmitting}
+            >
+              Login
+            </Button>
+          </div>
+        </form>
+
+        <div className="mt-6 flex items-center justify-center gap-1.5 border-t border-slate-800/80 pt-4 text-[11px] text-slate-400">
+          <ShieldCheck size={13} className="text-emerald-400" />
+          <span>Encrypted Session</span>
         </div>
       </div>
-    </>
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 px-4 text-center text-xs text-slate-500">
+        ShopERP <AppVersion /> • Developed by{" "}
+        <a
+          href="https://facebook.com/abdullahalmasud.khan.1"
+          target="_blank"
+          rel="noreferrer"
+          className="pointer-events-auto font-medium text-slate-400 hover:text-slate-300 hover:underline"
+        >
+          Abdullah Al Masud
+        </a>
+      </div>
+    </div>
   );
 }
+

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { X } from "lucide-react";
+import { AlertCircle, AlertTriangle, X } from "lucide-react";
 
 const lowStockDismissKey = "shoperp.warning.dismiss.low";
 const outOfStockDismissKey = "shoperp.warning.dismiss.out";
@@ -15,7 +15,7 @@ type StockWarningItem = {
 
 function buildNamesText(items: StockWarningItem[]) {
   return items
-    .map((item) => `${item.name} (${item.stock})`)
+    .map((item) => `${item.name} (${item.stock} left)`)
     .join(", ");
 }
 
@@ -27,10 +27,7 @@ function buildSignature(items: StockWarningItem[]) {
 }
 
 function readSessionValue(key: string) {
-  if (typeof window === "undefined") {
-    return null;
-  }
-
+  if (typeof window === "undefined") return null;
   try {
     return window.sessionStorage.getItem(key);
   } catch {
@@ -39,10 +36,7 @@ function readSessionValue(key: string) {
 }
 
 function writeSessionValue(key: string, value: string) {
-  if (typeof window === "undefined") {
-    return;
-  }
-
+  if (typeof window === "undefined") return;
   try {
     window.sessionStorage.setItem(key, value);
   } catch {
@@ -97,46 +91,49 @@ export function StockWarnings({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {showOutOfStock && outOfStockProducts.length > 0 ? (
-        <div className="rounded-xl border border-red-300 bg-red-100 px-4 py-3 text-red-900">
-          <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-rose-900 shadow-2xs">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle size={17} className="mt-0.5 shrink-0 text-rose-600" />
             <div>
-              <p className="text-sm font-semibold">Out of Stock Warning ({outOfStockProducts.length})</p>
-              <p className="mt-1 text-xs leading-relaxed">{buildNamesText(outOfStockProducts)}</p>
+              <p className="text-xs font-semibold">Stock Exhausted ({outOfStockProducts.length} items)</p>
+              <p className="mt-0.5 text-xs text-rose-700 leading-relaxed">{buildNamesText(outOfStockProducts)}</p>
             </div>
-
-            <button
-              type="button"
-              onClick={dismissOutOfStockWarning}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-red-300 bg-white/70 text-red-700 hover:bg-white"
-              aria-label="Close out of stock warning"
-            >
-              <X size={14} />
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={dismissOutOfStockWarning}
+            className="rounded-lg p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-800 transition-colors"
+            aria-label="Dismiss out of stock warning"
+          >
+            <X size={14} />
+          </button>
         </div>
       ) : null}
 
       {showLowStock && lowStockProducts.length > 0 ? (
-        <div className="rounded-xl border border-amber-300 bg-amber-100 px-4 py-3 text-amber-900">
-          <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-amber-900 shadow-2xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-600" />
             <div>
-              <p className="text-sm font-semibold">Low Stock Warning ({lowStockProducts.length})</p>
-              <p className="mt-1 text-xs leading-relaxed">{buildNamesText(lowStockProducts)}</p>
+              <p className="text-xs font-semibold">Low Stock Threshold Reached ({lowStockProducts.length} items)</p>
+              <p className="mt-0.5 text-xs text-amber-700 leading-relaxed">{buildNamesText(lowStockProducts)}</p>
             </div>
-
-            <button
-              type="button"
-              onClick={dismissLowStockWarning}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-amber-300 bg-white/70 text-amber-700 hover:bg-white"
-              aria-label="Close low stock warning"
-            >
-              <X size={14} />
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={dismissLowStockWarning}
+            className="rounded-lg p-1 text-amber-500 hover:bg-amber-100 hover:text-amber-800 transition-colors"
+            aria-label="Dismiss low stock warning"
+          >
+            <X size={14} />
+          </button>
         </div>
       ) : null}
     </div>
   );
 }
+

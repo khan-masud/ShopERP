@@ -13,6 +13,7 @@ export const MODULE_KEYS = [
   "stock",
   "users",
   "permissions",
+  "backup",
 ] as const;
 
 export type ModuleKey = (typeof MODULE_KEYS)[number];
@@ -41,7 +42,7 @@ export const MODULE_ACTION_SUPPORT: Record<ModuleKey, ModuleActionSupport> = {
   },
   customers: {
     can_view: true,
-    can_add: false,
+    can_add: true,
     can_edit: true,
     can_delete: false,
   },
@@ -92,5 +93,11 @@ export const MODULE_ACTION_SUPPORT: Record<ModuleKey, ModuleActionSupport> = {
     can_add: false,
     can_edit: false,
     can_delete: false,
+  },
+  backup: {
+    can_view: true,
+    can_add: true,
+    can_edit: true,
+    can_delete: true,
   },
 };

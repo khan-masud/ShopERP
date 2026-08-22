@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Save } from "lucide-react";
 import toast from "react-hot-toast";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -17,7 +18,8 @@ type ModuleKey =
   | "audit"
   | "stock"
   | "users"
-  | "permissions";
+  | "permissions"
+  | "backup";
 
 type PermissionItem = {
   module_key: ModuleKey;
@@ -35,7 +37,6 @@ type ModuleActionSupport = {
 };
 
 type ActionField = "can_view" | "can_add" | "can_edit" | "can_delete";
-
 type ActionSupportMap = Record<ModuleKey, ModuleActionSupport>;
 
 type PermissionsResponse = {
@@ -56,23 +57,24 @@ type ApiErrorPayload = {
 };
 
 const moduleLabelMap: Record<ModuleKey, string> = {
-  dashboard: "Dashboard",
-  products: "Products",
-  customers: "Customers",
-  sales: "Sales",
-  reports: "Reports",
-  analytics: "Analytics",
-  expenses: "Expenses",
-  audit: "Audit Logs",
-  stock: "Stock",
-  users: "Staff Users",
-  permissions: "Permissions",
+  dashboard: "Executive Dashboard",
+  products: "Product Catalog",
+  customers: "Customer CRM",
+  sales: "Sales & Invoicing",
+  reports: "Reports & Financials",
+  analytics: "Business Analytics",
+  expenses: "Expense Ledger",
+  audit: "Security Audit Logs",
+  stock: "Inventory & Stock",
+  users: "Staff User Management",
+  permissions: "Permission Matrix",
+  backup: "Backup & Restore",
 };
 
 const defaultActionSupport: ActionSupportMap = {
   dashboard: { can_view: true, can_add: false, can_edit: false, can_delete: false },
-  products: { can_view: true, can_add: true, can_edit: false, can_delete: false },
-  customers: { can_view: true, can_add: false, can_edit: true, can_delete: false },
+  products: { can_view: true, can_add: true, can_edit: true, can_delete: true },
+  customers: { can_view: true, can_add: true, can_edit: true, can_delete: false },
   sales: { can_view: true, can_add: true, can_edit: true, can_delete: false },
   reports: { can_view: true, can_add: false, can_edit: false, can_delete: false },
   analytics: { can_view: true, can_add: false, can_edit: false, can_delete: false },
@@ -81,12 +83,13 @@ const defaultActionSupport: ActionSupportMap = {
   stock: { can_view: true, can_add: false, can_edit: true, can_delete: false },
   users: { can_view: true, can_add: true, can_edit: true, can_delete: true },
   permissions: { can_view: false, can_add: false, can_edit: false, can_delete: false },
+  backup: { can_view: true, can_add: true, can_edit: true, can_delete: true },
 };
 
 const defaultStaffPermissions: Record<ModuleKey, PermissionItem> = {
   dashboard: { module_key: "dashboard", can_view: true, can_add: false, can_edit: false, can_delete: false },
-  products: { module_key: "products", can_view: true, can_add: true, can_edit: false, can_delete: false },
-  customers: { module_key: "customers", can_view: true, can_add: false, can_edit: true, can_delete: false },
+  products: { module_key: "products", can_view: true, can_add: true, can_edit: true, can_delete: false },
+  customers: { module_key: "customers", can_view: true, can_add: true, can_edit: true, can_delete: false },
   sales: { module_key: "sales", can_view: true, can_add: true, can_edit: true, can_delete: false },
   reports: { module_key: "reports", can_view: false, can_add: false, can_edit: false, can_delete: false },
   analytics: { module_key: "analytics", can_view: false, can_add: false, can_edit: false, can_delete: false },
@@ -95,19 +98,13 @@ const defaultStaffPermissions: Record<ModuleKey, PermissionItem> = {
   stock: { module_key: "stock", can_view: true, can_add: false, can_edit: true, can_delete: false },
   users: { module_key: "users", can_view: false, can_add: false, can_edit: false, can_delete: false },
   permissions: { module_key: "permissions", can_view: false, can_add: false, can_edit: false, can_delete: false },
+  backup: { module_key: "backup", can_view: false, can_add: false, can_edit: false, can_delete: false },
 };
 
 async function fetchPermissions() {
-  const res = await fetch("/api/permissions", {
-    cache: "no-store",
-  });
-
+  const res = await fetch("/api/permissions", { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<PermissionsResponse> | ApiErrorPayload;
-
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to load permissions");
-  }
-
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load permissions");
   return payload.data;
 }
 
@@ -124,349 +121,237 @@ function sortPermissions(permissions: PermissionItem[]) {
     "stock",
     "users",
     "permissions",
+    "backup",
   ];
-
   const orderMap = new Map(sortOrder.map((key, index) => [key, index]));
-
-  return [...permissions].sort(
-    (a, b) => (orderMap.get(a.module_key) ?? 999) - (orderMap.get(b.module_key) ?? 999),
-  );
+  return [...permissions].sort((a, b) => (orderMap.get(a.module_key) ?? 999) - (orderMap.get(b.module_key) ?? 999));
 }
 
 export default function PermissionsPage() {
   const queryClient = useQueryClient();
-
-  const {
-    data,
-    isLoading,
-    isError,
-  } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["permissions-matrix"],
     queryFn: fetchPermissions,
   });
 
-  const originalPermissions = useMemo(
-    () => sortPermissions(data?.permissions ?? []),
-    [data],
-  );
-
+  const originalPermissions = useMemo(() => sortPermissions(data?.permissions ?? []), [data]);
   const actionSupport = data?.action_support ?? defaultActionSupport;
+
+  const [draftPermissions, setDraftPermissions] = useState<PermissionItem[] | null>(null);
+  const permissions = draftPermissions ?? originalPermissions;
+
+  const hasChanges = useMemo(() => {
+    return JSON.stringify(permissions) !== JSON.stringify(originalPermissions);
+  }, [permissions, originalPermissions]);
 
   function isActionSupported(moduleKey: ModuleKey, field: ActionField) {
     return actionSupport[moduleKey]?.[field] ?? false;
   }
 
-  function hasAnyActionSupport(field: ActionField) {
-    return Object.values(actionSupport).some((item) => item[field]);
-  }
-
-  const [draftPermissions, setDraftPermissions] = useState<PermissionItem[] | null>(null);
-  const permissions = draftPermissions ?? originalPermissions;
-
-  const hasChanges = useMemo(
-    () =>
-      draftPermissions !== null
-      && JSON.stringify(draftPermissions) !== JSON.stringify(originalPermissions),
-    [draftPermissions, originalPermissions],
-  );
-
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      const res = await fetch("/api/permissions", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ permissions }),
-      });
-
-      const payload = (await res.json()) as ApiSuccess<PermissionsResponse> | ApiErrorPayload;
-
-      if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to save permissions");
-      }
-
-      return payload.data;
-    },
-    onSuccess: async (updatedData) => {
-      toast.success("Permissions updated");
-      queryClient.setQueryData(["permissions-matrix"], updatedData);
-      setDraftPermissions(null);
-      await queryClient.invalidateQueries({ queryKey: ["permissions-matrix"] });
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
-  });
-
   function setField(moduleKey: ModuleKey, field: ActionField, value: boolean) {
     setDraftPermissions((prev) => {
-      const source = prev ?? originalPermissions;
-
-      return source.map((item) => {
-        if (item.module_key !== moduleKey) {
-          return item;
+      const base = prev ?? originalPermissions;
+      return base.map((item) => {
+        if (item.module_key !== moduleKey) return item;
+        const nextItem = { ...item, [field]: value };
+        if (field === "can_view" && !value) {
+          nextItem.can_add = false;
+          nextItem.can_edit = false;
+          nextItem.can_delete = false;
         }
-
-        if (!isActionSupported(moduleKey, field)) {
-          return {
-            ...item,
-            [field]: false,
-          };
-        }
-
-        if (field === "can_view") {
-          if (!value) {
-            return {
-              ...item,
-              can_view: false,
-              can_add: false,
-              can_edit: false,
-              can_delete: false,
-            };
-          }
-
-          return {
-            ...item,
-            can_view: true,
-          };
-        }
-
-        if (value) {
-          return {
-            ...item,
-            can_view: isActionSupported(moduleKey, "can_view") ? true : false,
-            [field]: true,
-          };
-        }
-
-        return {
-          ...item,
-          [field]: false,
-        };
+        return nextItem;
       });
     });
   }
 
   function setColumn(field: ActionField, value: boolean) {
     setDraftPermissions((prev) => {
-      const source = prev ?? originalPermissions;
-
-      return source.map((item) => {
-        if (!isActionSupported(item.module_key, field)) {
-          return {
-            ...item,
-            [field]: false,
-          };
+      const base = prev ?? originalPermissions;
+      return base.map((item) => {
+        if (!isActionSupported(item.module_key, field)) return item;
+        const nextItem = { ...item, [field]: value };
+        if (field === "can_view" && !value) {
+          nextItem.can_add = false;
+          nextItem.can_edit = false;
+          nextItem.can_delete = false;
         }
-
-        if (field === "can_view") {
-          if (!value) {
-            return {
-              ...item,
-              can_view: false,
-              can_add: false,
-              can_edit: false,
-              can_delete: false,
-            };
-          }
-
-          return {
-            ...item,
-            can_view: true,
-          };
-        }
-
-        if (value) {
-          return {
-            ...item,
-            can_view: isActionSupported(item.module_key, "can_view") ? true : false,
-            [field]: true,
-          };
-        }
-
-        return {
-          ...item,
-          [field]: false,
-        };
+        return nextItem;
       });
     });
   }
 
-  function resetToDefaultPermissions() {
+  function resetToDefault() {
     setDraftPermissions(
       sortPermissions(
-        originalPermissions.map((item) => {
-          const fallback = defaultStaffPermissions[item.module_key];
-          const support = actionSupport[item.module_key] ?? defaultActionSupport[item.module_key];
-          const canView = support.can_view && fallback.can_view;
-
-          return {
-            module_key: item.module_key,
-            can_view: canView,
-            can_add: canView && support.can_add && fallback.can_add,
-            can_edit: canView && support.can_edit && fallback.can_edit,
-            can_delete: canView && support.can_delete && fallback.can_delete,
-          };
-        }),
+        originalPermissions.map((item) => ({
+          ...defaultStaffPermissions[item.module_key],
+        })),
       ),
     );
   }
 
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/permissions", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ permissions }),
+      });
+      const payload = (await res.json()) as ApiSuccess<PermissionsResponse> | ApiErrorPayload;
+      if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to save permissions");
+    },
+    onSuccess: async () => {
+      toast.success("Staff permissions saved");
+      setDraftPermissions(null);
+      await queryClient.invalidateQueries({ queryKey: ["permissions-matrix"] });
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
   return (
-    <div className="space-y-5">
-      {isLoading ? <Card className="p-5 text-sm text-slate-500">Loading permission matrix...</Card> : null}
-
-      {isError ? (
-        <Card className="p-5 text-sm text-red-600">
-          Failed to load permissions. You may not have admin access.
+    <div className="space-y-6">
+      {isLoading ? (
+        <Card className="p-8 text-center text-xs text-slate-400">Loading access rules...</Card>
+      ) : isError ? (
+        <Card className="p-8 text-center text-xs text-rose-600">
+          Failed to load permissions. Requires Administrator privileges.
         </Card>
-      ) : null}
-
-      {!isLoading && !isError ? (
+      ) : (
         <Card className="overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-900">Staff Permissions Matrix</h3>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
+          {/* Quick Bulk Column Actions & Header Controls */}
+          <div className="border-b border-slate-100 p-3 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-700 mr-1">Quick Column Grant:</span>
+              <button
+                type="button"
                 onClick={() => setColumn("can_view", true)}
-                disabled={!hasAnyActionSupport("can_view")}
+                className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                Grant All View
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
+                + Grant All View
+              </button>
+              <button
+                type="button"
                 onClick={() => setColumn("can_add", true)}
-                disabled={!hasAnyActionSupport("can_add")}
+                className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                Grant All Add
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
+                + Grant All Add
+              </button>
+              <button
+                type="button"
                 onClick={() => setColumn("can_edit", true)}
-                disabled={!hasAnyActionSupport("can_edit")}
+                className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                Grant All Edit
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
+                + Grant All Edit
+              </button>
+              <button
+                type="button"
                 onClick={() => setColumn("can_delete", true)}
-                disabled={!hasAnyActionSupport("can_delete")}
+                className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                Grant All Delete
-              </Button>
+                + Grant All Delete
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
               <Button
-                size="sm"
                 variant="secondary"
-                onClick={() => setDraftPermissions(null)}
-                disabled={!hasChanges || saveMutation.isPending}
+                size="sm"
+                onClick={resetToDefault}
+                disabled={saveMutation.isPending}
+                className="border-slate-200 bg-white shadow-2xs text-xs font-medium"
               >
-                Reset
+                Load Safe Defaults
               </Button>
               <Button
-                size="sm"
-                variant="secondary"
-                onClick={resetToDefaultPermissions}
-                disabled={saveMutation.isPending || originalPermissions.length === 0}
-              >
-                Reset to Default
-              </Button>
-              <Button
-                size="sm"
                 onClick={() => saveMutation.mutate()}
                 disabled={!hasChanges || saveMutation.isPending}
+                isLoading={saveMutation.isPending}
+                size="sm"
+                className="bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
               >
-                {saveMutation.isPending ? "Saving..." : "Save Changes"}
+                <Save size={13} />
+                Save Changes
               </Button>
             </div>
           </div>
 
+          {/* Matrix Table */}
           <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+            <table className="min-w-full text-xs">
+              <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                 <tr>
-                  <th className="px-4 py-2 text-left">Module</th>
-                  <th className="px-4 py-2 text-center">View</th>
-                  <th className="px-4 py-2 text-center">Add</th>
-                  <th className="px-4 py-2 text-center">Edit</th>
-                  <th className="px-4 py-2 text-center">Delete</th>
+                  <th className="p-3.5 text-left">Module / Feature Scope</th>
+                  <th className="p-3.5 text-center">View / Read</th>
+                  <th className="p-3.5 text-center">Create / Add</th>
+                  <th className="p-3.5 text-center">Update / Edit</th>
+                  <th className="p-3.5 text-center">Delete / Revoke</th>
                 </tr>
               </thead>
-              <tbody>
-                {permissions.length === 0 ? (
-                  <tr>
-                    <td className="px-4 py-8 text-center text-slate-500" colSpan={5}>
-                      No permission records found
+              <tbody className="divide-y divide-slate-100">
+                {permissions.map((item) => (
+                  <tr key={item.module_key} className="hover:bg-slate-50/50 transition-colors">
+                    <td className="p-3.5 font-semibold text-slate-900">
+                      {moduleLabelMap[item.module_key] ?? item.module_key}
+                    </td>
+
+                    <td className="p-3.5 text-center">
+                      {isActionSupported(item.module_key, "can_view") ? (
+                        <input
+                          type="checkbox"
+                          checked={item.can_view}
+                          onChange={(e) => setField(item.module_key, "can_view", e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-mono text-slate-300">&mdash;</span>
+                      )}
+                    </td>
+
+                    <td className="p-3.5 text-center">
+                      {isActionSupported(item.module_key, "can_add") ? (
+                        <input
+                          type="checkbox"
+                          checked={item.can_add}
+                          onChange={(e) => setField(item.module_key, "can_add", e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-mono text-slate-300">&mdash;</span>
+                      )}
+                    </td>
+
+                    <td className="p-3.5 text-center">
+                      {isActionSupported(item.module_key, "can_edit") ? (
+                        <input
+                          type="checkbox"
+                          checked={item.can_edit}
+                          onChange={(e) => setField(item.module_key, "can_edit", e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-mono text-slate-300">&mdash;</span>
+                      )}
+                    </td>
+
+                    <td className="p-3.5 text-center">
+                      {isActionSupported(item.module_key, "can_delete") ? (
+                        <input
+                          type="checkbox"
+                          checked={item.can_delete}
+                          onChange={(e) => setField(item.module_key, "can_delete", e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-mono text-slate-300">&mdash;</span>
+                      )}
                     </td>
                   </tr>
-                ) : (
-                  permissions.map((item) => (
-                    <tr key={item.module_key} className="border-t border-slate-100">
-                      <td className="px-4 py-2 font-medium text-slate-900">
-                        {moduleLabelMap[item.module_key] ?? item.module_key}
-                      </td>
-                      <td className="px-4 py-2 text-center">
-                        {isActionSupported(item.module_key, "can_view") ? (
-                          <input
-                            type="checkbox"
-                            checked={item.can_view}
-                            onChange={(event) => setField(item.module_key, "can_view", event.target.checked)}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                          />
-                        ) : (
-                          <span className="text-xs text-slate-400">N/A</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2 text-center">
-                        {isActionSupported(item.module_key, "can_add") ? (
-                          <input
-                            type="checkbox"
-                            checked={item.can_add}
-                            onChange={(event) => setField(item.module_key, "can_add", event.target.checked)}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                          />
-                        ) : (
-                          <span className="text-xs text-slate-400">N/A</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2 text-center">
-                        {isActionSupported(item.module_key, "can_edit") ? (
-                          <input
-                            type="checkbox"
-                            checked={item.can_edit}
-                            onChange={(event) => setField(item.module_key, "can_edit", event.target.checked)}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                          />
-                        ) : (
-                          <span className="text-xs text-slate-400">N/A</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2 text-center">
-                        {isActionSupported(item.module_key, "can_delete") ? (
-                          <input
-                            type="checkbox"
-                            checked={item.can_delete}
-                            onChange={(event) => setField(item.module_key, "can_delete", event.target.checked)}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                          />
-                        ) : (
-                          <span className="text-xs text-slate-400">N/A</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>
         </Card>
-      ) : null}
+      )}
     </div>
   );
 }

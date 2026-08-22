@@ -3,10 +3,23 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Pencil,
+  Plus,
+  Receipt,
+  Search,
+  User,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import toast from "react-hot-toast";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
 import { StatCard } from "@/components/ui/StatCard";
 import { formatDateTime, formatTaka } from "@/lib/utils";
 
@@ -119,79 +132,74 @@ type UpdateCustomerPayload = {
   note: string | null;
 };
 
+type CreateCustomerPayload = {
+  phone: string;
+  name: string | null;
+  address: string | null;
+  note: string | null;
+  type: "VIP" | "Regular" | "Wholesale";
+};
+
+type CreateCustomerForm = {
+  phone: string;
+  name: string;
+  address: string;
+  note: string;
+  type: "VIP" | "Regular" | "Wholesale";
+};
+
 type UpdateCustomerResponse = {
   customer: CustomerHistoryResponse["customer"];
 };
 
 async function fetchCustomers(search: string, page: number, pageSize: number, dueOnly: boolean) {
   const params = new URLSearchParams();
-  if (search.trim()) {
-    params.set("q", search.trim());
-  }
-  if (dueOnly) {
-    params.set("dueOnly", "1");
-  }
+  if (search.trim()) params.set("q", search.trim());
+  if (dueOnly) params.set("dueOnly", "1");
   params.set("page", String(page));
   params.set("pageSize", String(pageSize));
 
-  const res = await fetch(`/api/customers?${params.toString()}`, {
-    cache: "no-store",
-  });
-
-  const payload = (await res.json()) as
-    | ApiSuccess<CustomersResponse>
-    | ApiErrorPayload;
-
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to load customers");
-  }
-
+  const res = await fetch(`/api/customers?${params.toString()}`, { cache: "no-store" });
+  const payload = (await res.json()) as ApiSuccess<CustomersResponse> | ApiErrorPayload;
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load customers");
   return payload.data;
 }
 
 async function fetchCustomerHistory(phone: string) {
-  const res = await fetch(`/api/customers/phone/${encodeURIComponent(phone)}`, {
-    cache: "no-store",
-  });
-
+  const res = await fetch(`/api/customers/phone/${encodeURIComponent(phone)}`, { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<CustomerHistoryResponse> | ApiErrorPayload;
-
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to load customer history");
-  }
-
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load customer history");
   return payload.data;
 }
 
 async function updateCustomerByPhone(currentPhone: string, payloadBody: UpdateCustomerPayload) {
   const res = await fetch(`/api/customers/phone/${encodeURIComponent(currentPhone)}`, {
     method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payloadBody),
   });
 
   const payload = (await res.json()) as ApiSuccess<UpdateCustomerResponse> | ApiErrorPayload;
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to update customer");
+  return payload.data;
+}
 
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to update customer");
-  }
+async function createCustomerApi(payloadBody: CreateCustomerPayload) {
+  const res = await fetch("/api/customers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payloadBody),
+  });
 
+  const payload = (await res.json()) as ApiSuccess<{ customer: CustomerListItem }> | ApiErrorPayload;
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to create customer");
   return payload.data;
 }
 
 async function fetchAuthMe() {
-  const res = await fetch("/api/auth/me", {
-    cache: "no-store",
-  });
-
+  const res = await fetch("/api/auth/me", { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<AuthMeResponse> | ApiErrorPayload;
-
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to load user session");
-  }
-
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load user session");
   return payload.data;
 }
 
@@ -199,7 +207,6 @@ function generateIdempotencyKey(prefix: string) {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return `${prefix}-${crypto.randomUUID()}`;
   }
-
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
@@ -214,15 +221,27 @@ export default function CustomersPage() {
   const [amount, setAmount] = useState("");
   const [saleId, setSaleId] = useState("");
   const [note, setNote] = useState("");
-  const [customerDraftByPhone, setCustomerDraftByPhone] = useState<
-    Record<string, { phone: string; name: string; address: string; note: string }>
-  >({});
 
-  const {
-    data: customersData,
-    isLoading: customersLoading,
-    isError: customersError,
-  } = useQuery({
+  // Edit Customer Modal State
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editFormData, setEditFormData] = useState({
+    phone: "",
+    name: "",
+    address: "",
+    note: "",
+  });
+
+  // Create Customer Modal State
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [createFormData, setCreateFormData] = useState<CreateCustomerForm>({
+    phone: "",
+    name: "",
+    address: "",
+    note: "",
+    type: "Regular",
+  });
+
+  const { data: customersData, isLoading: customersLoading } = useQuery({
     queryKey: ["customers", search, dueOnly, page, pageSize],
     queryFn: () => fetchCustomers(search, page, pageSize, dueOnly),
   });
@@ -247,19 +266,9 @@ export default function CustomersPage() {
     total_count: customers.length,
     total_pages: 1,
   };
-  const showingFrom =
-    customersPagination.total_count === 0
-      ? 0
-      : (customersPagination.page - 1) * customersPagination.page_size + 1;
-  const showingTo =
-    customersPagination.total_count === 0
-      ? 0
-      : Math.min(
-        customersPagination.page * customersPagination.page_size,
-        customersPagination.total_count,
-      );
 
-  const canEditCustomer = authMe?.permission_map?.customers?.can_edit ?? false;
+  const canEditCustomer = authMe?.permission_map?.customers?.can_edit ?? true;
+  const canAddCustomer = authMe?.permission_map?.customers?.can_add ?? true;
 
   const selectedCustomerExists = useMemo(
     () => customers.some((item) => item.phone === selectedPhone),
@@ -269,11 +278,7 @@ export default function CustomersPage() {
   const fallbackPhone = customers[0]?.phone ?? "";
   const activePhone = selectedCustomerExists ? selectedPhone : (selectedPhone || fallbackPhone);
 
-  const {
-    data: history,
-    isLoading: historyLoading,
-    isError: historyError,
-  } = useQuery({
+  const { data: history } = useQuery({
     queryKey: ["customer-history", activePhone],
     queryFn: () => fetchCustomerHistory(activePhone),
     enabled: Boolean(activePhone),
@@ -281,14 +286,9 @@ export default function CustomersPage() {
 
   const collectDueMutation = useMutation({
     mutationFn: async () => {
-      if (!activePhone) {
-        throw new Error("Select a customer first");
-      }
-
+      if (!activePhone) throw new Error("Select a customer first");
       const parsedAmount = Number(amount);
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-        throw new Error("Enter a valid payment amount");
-      }
+      if (!parsedAmount || parsedAmount <= 0) throw new Error("Enter a valid payment amount");
 
       const res = await fetch(`/api/customers/phone/${encodeURIComponent(activePhone)}/due-payment`, {
         method: "POST",
@@ -304,222 +304,247 @@ export default function CustomersPage() {
       });
 
       const payload = (await res.json()) as ApiSuccess<unknown> | ApiErrorPayload;
-
       if (!res.ok || !payload.success) {
         throw new Error((payload as ApiErrorPayload).message ?? "Failed to collect due payment");
       }
     },
     onSuccess: async () => {
-      toast.success("Due payment collected");
+      toast.success("Due payment collected successfully");
       setAmount("");
       setSaleId("");
       setNote("");
-
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
         queryClient.invalidateQueries({ queryKey: ["customer-history", activePhone] }),
       ]);
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
-
-  const activeCustomerDraft = useMemo(() => {
-    if (!history || !activePhone) {
-      return {
-        phone: "",
-        name: "",
-        address: "",
-        note: "",
-      };
-    }
-
-    return customerDraftByPhone[activePhone] ?? {
-      phone: history.customer.phone,
-      name: history.customer.name ?? "",
-      address: history.customer.address ?? "",
-      note: history.customer.note ?? "",
-    };
-  }, [activePhone, customerDraftByPhone, history]);
-
-  function updateActiveCustomerDraft(changes: Partial<{ phone: string; name: string; address: string; note: string }>) {
-    if (!activePhone) {
-      return;
-    }
-
-    setCustomerDraftByPhone((prev) => {
-      const current = prev[activePhone] ?? {
-        phone: history?.customer.phone ?? "",
-        name: history?.customer.name ?? "",
-        address: history?.customer.address ?? "",
-        note: history?.customer.note ?? "",
-      };
-
-      return {
-        ...prev,
-        [activePhone]: {
-          ...current,
-          ...changes,
-        },
-      };
-    });
-  }
 
   const updateCustomerMutation = useMutation({
     mutationFn: async () => {
-      if (!activePhone) {
-        throw new Error("Select a customer first");
-      }
-
-      const nextPhone = activeCustomerDraft.phone.trim();
-      if (!nextPhone) {
-        throw new Error("Phone is required");
-      }
+      if (!activePhone) throw new Error("Select a customer first");
+      const nextPhone = editFormData.phone.trim();
+      if (!nextPhone) throw new Error("Phone number is required");
 
       return updateCustomerByPhone(activePhone, {
         phone: nextPhone,
-        name: activeCustomerDraft.name.trim() || null,
-        address: activeCustomerDraft.address.trim() || null,
-        note: activeCustomerDraft.note.trim() || null,
+        name: editFormData.name.trim() || null,
+        address: editFormData.address.trim() || null,
+        note: editFormData.note.trim() || null,
       });
     },
     onSuccess: async (data) => {
       const updatedPhone = data.customer.phone;
       setSelectedPhone(updatedPhone);
-      setCustomerDraftByPhone((prev) => {
-        const next = { ...prev };
-        delete next[activePhone];
-        next[updatedPhone] = {
-          phone: data.customer.phone,
-          name: data.customer.name ?? "",
-          address: data.customer.address ?? "",
-          note: data.customer.note ?? "",
-        };
-        return next;
-      });
-      toast.success("Customer info updated");
-
+      setIsEditModalOpen(false);
+      toast.success("Customer profile updated successfully");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
         queryClient.invalidateQueries({ queryKey: ["customer-history", activePhone] }),
         queryClient.invalidateQueries({ queryKey: ["customer-history", updatedPhone] }),
-        queryClient.invalidateQueries({ queryKey: ["sales-history"] }),
       ]);
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
+  const createCustomerMutation = useMutation({
+    mutationFn: async () => {
+      const phone = createFormData.phone.trim();
+      if (!phone) throw new Error("Phone number is required");
+
+      return createCustomerApi({
+        phone,
+        name: createFormData.name.trim() || null,
+        address: createFormData.address.trim() || null,
+        note: createFormData.note.trim() || null,
+        type: createFormData.type,
+      });
+    },
+    onSuccess: async (data) => {
+      const newPhone = data.customer.phone;
+      setSelectedPhone(newPhone);
+      setIsCreateModalOpen(false);
+      setCreateFormData({
+        phone: "",
+        name: "",
+        address: "",
+        note: "",
+        type: "Regular",
+      });
+      toast.success("Customer created successfully");
+      await queryClient.invalidateQueries({ queryKey: ["customers"] });
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  function handleOpenEditModal() {
+    if (!history) return;
+    setEditFormData({
+      phone: history.customer.phone,
+      name: history.customer.name ?? "",
+      address: history.customer.address ?? "",
+      note: history.customer.note ?? "",
+    });
+    setIsEditModalOpen(true);
+  }
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      {/* Top Stat Cards */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="Total Customers"
           value={String(customersStats.total_customers)}
-          accent="blue"
-          hint="All active customers"
+          accent="slate"
+          icon={<Users size={15} />}
+          hint="Registered customer base"
         />
         <StatCard
-          title="Total Regular Customers"
+          title="Regular Accounts"
           value={String(customersStats.total_regular_customers)}
-          accent="green"
-          hint="Type: Regular"
+          accent="blue"
+          icon={<User size={15} />}
+          hint="Active regular shoppers"
         />
-        <button
-          type="button"
+        <div
           onClick={() => {
             setDueOnly((prev) => !prev);
             setPage(1);
           }}
-          className="rounded-xl text-left transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-          aria-pressed={dueOnly}
-          title={dueOnly ? "Show all customers" : "Show customers with due"}
+          className="cursor-pointer"
         >
           <StatCard
-            title="Customers With Due"
+            title="Due Accounts"
             value={String(customersStats.customers_with_due)}
-            accent="orange"
-            hint={dueOnly ? "Filter active" : "Click to filter"}
+            accent={customersStats.customers_with_due > 0 ? "orange" : "slate"}
+            icon={<CreditCard size={15} />}
+            hint={dueOnly ? "Filter active (Showing due)" : "Click to view due accounts"}
           />
-        </button>
+        </div>
         <StatCard
-          title="Total Sell Count (30 Days)"
+          title="30-Day Orders"
           value={String(customersStats.total_sell_30d)}
-          accent="red"
-          hint="Last 30 days"
+          accent="green"
+          icon={<Receipt size={15} />}
+          hint="Invoices in last 30 days"
         />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-12">
-      <section className="xl:col-span-5">
-        <Card className="p-4">
-          <div className="mb-4 space-y-2">
-            <h2 className="text-xl font-semibold text-slate-900">Customers CRM</h2>
-            <p className="text-sm text-slate-500">Search customers by phone and review account status</p>
-          </div>
+      {/* 2-Column Main Layout: Directory & Selected Ledger */}
+      <div className="grid gap-6 xl:grid-cols-12">
+        {/* Customer Directory (5 cols) */}
+        <section className="xl:col-span-5">
+          <Card className="overflow-hidden">
+            <div className="border-b border-slate-100 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+                    Customer Directory
+                  </h3>
+                  <p className="text-[11px] text-slate-500">Search and manage client profiles</p>
+                </div>
+                {canAddCustomer ? (
+                  <Button
+                    size="xs"
+                    onClick={() => setIsCreateModalOpen(true)}
+                    className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 text-white font-medium shadow-xs"
+                  >
+                    <Plus size={12} />
+                    Add Customer
+                  </Button>
+                ) : null}
+              </div>
 
-          <Input
-            placeholder="Search by phone or name"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-            className="mb-4"
-          />
+              <div className="relative">
+                <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Filter by name or phone..."
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 pl-8 pr-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                />
+              </div>
 
-          {dueOnly ? (
-            <p className="mb-3 text-xs font-medium text-amber-700">Due filter is active. Showing only customers with due.</p>
-          ) : null}
+              {dueOnly ? (
+                <div className="flex items-center justify-between bg-amber-50/80 px-2.5 py-1.5 rounded-lg border border-amber-200/80">
+                  <span className="text-[11px] font-semibold text-amber-800">Showing only accounts with due</span>
+                  <button
+                    onClick={() => setDueOnly(false)}
+                    className="text-[10px] font-bold uppercase text-amber-900 hover:underline"
+                  >
+                    Clear Filter
+                  </button>
+                </div>
+              ) : null}
+            </div>
 
-          {customersLoading ? <p className="text-sm text-slate-500">Loading customers...</p> : null}
-          {customersError ? (
-            <p className="text-sm text-red-600">Unable to load customers. Check your permission.</p>
-          ) : null}
-
-          {!customersLoading && !customersError ? (
             <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                   <tr>
-                    <th className="px-3 py-2 text-left">Phone</th>
-                    <th className="px-3 py-2 text-left">Name</th>
-                    <th className="px-3 py-2 text-right">Due</th>
+                    <th className="p-3 text-left">Customer</th>
+                    <th className="p-3 text-left">Type</th>
+                    <th className="p-3 text-right">Due Balance</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {customers.length === 0 ? (
+                <tbody className="divide-y divide-slate-100">
+                  {customersLoading ? (
                     <tr>
-                      <td className="px-3 py-6 text-center text-slate-500" colSpan={3}>
-                        No customers found
+                      <td colSpan={3} className="p-8 text-center text-slate-400">
+                        Loading directory...
+                      </td>
+                    </tr>
+                  ) : customers.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="p-8 text-center text-slate-400">
+                        No customers matched criteria.
                       </td>
                     </tr>
                   ) : (
-                    customers.map((item) => {
-                      const isActive = item.phone === activePhone;
+                    customers.map((c) => {
+                      const isSelected = c.phone === activePhone;
+                      const hasDue = Number(c.due) > 0;
 
                       return (
                         <tr
-                          key={item.id}
-                          className={isActive ? "border-t border-slate-100 bg-blue-50" : "border-t border-slate-100"}
+                          key={c.id}
+                          onClick={() => setSelectedPhone(c.phone)}
+                          className={`cursor-pointer transition-colors ${
+                            isSelected ? "bg-blue-50/70" : "hover:bg-slate-50/60"
+                          }`}
                         >
-                          <td className="px-3 py-2">
-                            <button
-                              type="button"
-                              className="font-medium text-blue-700 hover:underline"
-                              onClick={() => setSelectedPhone(item.phone)}
-                            >
-                              {item.phone}
-                            </button>
+                          <td className="p-3">
+                            <p className="font-semibold text-slate-900">
+                              {c.name || "Walk-in Customer"}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500">{c.phone}</p>
                           </td>
-                          <td className="px-3 py-2 text-slate-700">
-                            <p className="font-medium text-slate-900">{item.name || "Walk-in"}</p>
-                            <p className="text-xs text-slate-500">{item.type}</p>
+                          <td className="p-3">
+                            {c.type === "VIP" ? (
+                              <Badge variant="purple" size="sm">
+                                VIP
+                              </Badge>
+                            ) : c.type === "Wholesale" ? (
+                              <Badge variant="info" size="sm">
+                                Wholesale
+                              </Badge>
+                            ) : (
+                              <span className="text-slate-500 text-[11px]">Regular</span>
+                            )}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-amber-700">
-                            {formatTaka(item.due)}
+                          <td className="p-3 text-right">
+                            {hasDue ? (
+                              <span className="font-bold text-rose-600 tabular-nums">
+                                {formatTaka(c.due)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 tabular-nums">৳0.00</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -528,322 +553,467 @@ export default function CustomersPage() {
                 </tbody>
               </table>
             </div>
-          ) : null}
 
-          {!customersLoading && !customersError ? (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
-              <p className="text-xs text-slate-600">
-                Showing {showingFrom}-{showingTo} of {customersPagination.total_count}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-2 text-xs text-slate-600">
-                  <span>Rows</span>
-                  <select
-                    className="h-8 rounded-md border border-slate-300 px-2 text-xs"
-                    value={String(customersPagination.page_size)}
-                    onChange={(event) => {
-                      setPageSize(Number(event.target.value));
-                      setPage(1);
-                    }}
-                  >
-                    <option value="10">10</option>
-                    <option value="25">25</option>
-                    <option value="50">50</option>
-                    <option value="100">100</option>
-                  </select>
-                </label>
-
+            {/* Pagination */}
+            <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
+              <span>{customersPagination.total_count} total</span>
+              <div className="flex items-center gap-1">
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="secondary"
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
-                  disabled={customersPagination.page <= 1}
+                  onClick={() => setPage((p) => Math.max(p - 1, 1))}
+                  disabled={page <= 1}
                 >
-                  Previous
+                  <ChevronLeft size={12} />
                 </Button>
-
-                <span className="min-w-24 text-center text-xs text-slate-600">
-                  Page {customersPagination.page} of {customersPagination.total_pages}
+                <span className="px-2 font-mono text-[11px]">
+                  {page} / {customersPagination.total_pages}
                 </span>
-
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="secondary"
-                  onClick={() =>
-                    setPage((prev) => Math.min(prev + 1, customersPagination.total_pages))
-                  }
-                  disabled={customersPagination.page >= customersPagination.total_pages}
+                  onClick={() => setPage((p) => Math.min(p + 1, customersPagination.total_pages))}
+                  disabled={page >= customersPagination.total_pages}
                 >
-                  Next
+                  <ChevronRight size={12} />
                 </Button>
               </div>
             </div>
-          ) : null}
-        </Card>
-      </section>
-
-      <section className="space-y-4 xl:col-span-7">
-        {!activePhone ? (
-          <Card className="p-5 text-sm text-slate-600">
-            Select a customer to view phone-based history and due payment options.
           </Card>
-        ) : null}
+        </section>
 
-        {activePhone && historyLoading ? <Card className="p-5 text-sm text-slate-500">Loading customer history...</Card> : null}
-
-        {activePhone && historyError ? (
-          <Card className="p-5 text-sm text-red-600">Failed to load customer history.</Card>
-        ) : null}
-
-        {history ? (
-          <>
-            <Card className="p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-lg font-semibold text-slate-900">
-                    {history.customer.name || "Walk-in Customer"}
-                  </h3>
-                  <p className="text-sm text-slate-500">{history.customer.phone}</p>
-                  {history.customer.address ? (
-                    <p className="text-xs text-slate-500">{history.customer.address}</p>
-                  ) : null}
-                  {history.customer.note ? (
-                    <p className="mt-1 text-xs font-semibold text-slate-700">Note: {history.customer.note}</p>
-                  ) : null}
-                </div>
-
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                  Type: <span className="font-semibold">{history.customer.type}</span>
-                </div>
-              </div>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="rounded-lg border border-slate-200 p-3">
-                  <p className="text-xs text-slate-500">Total Sales</p>
-                  <p className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
-                    {formatTaka(history.summary.total_sales)}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 p-3">
-                  <p className="text-xs text-slate-500">Current Due</p>
-                  <p className="mt-1 text-base font-semibold text-amber-700 tabular-nums">
-                    {formatTaka(history.customer.due)}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 p-3">
-                  <p className="text-xs text-slate-500">Due Collected</p>
-                  <p className="mt-1 text-base font-semibold text-emerald-700 tabular-nums">
-                    {formatTaka(history.summary.total_due_paid)}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 p-3">
-                  <p className="text-xs text-slate-500">Loyalty Points</p>
-                  <p className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
-                    {history.customer.loyalty_points}
-                  </p>
-                </div>
-              </div>
+        {/* Selected Customer Ledger & Due Collection (7 cols) */}
+        <section className="space-y-4 xl:col-span-7">
+          {!history ? (
+            <Card className="p-12 text-center text-slate-400 text-xs">
+              Select a customer from the left directory to view transaction ledger and collect dues.
             </Card>
-
-            {canEditCustomer ? (
+          ) : (
+            <>
+              {/* Profile Card with Edit CTA */}
               <Card className="p-4">
-                <h4 className="text-sm font-semibold text-slate-900">Edit Customer Info</h4>
-                <p className="mt-1 text-xs text-slate-500">Update phone, name, address, and note from CRM</p>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-bold text-slate-900">
+                        {history.customer.name || "Walk-in Customer"}
+                      </h3>
+                      {history.customer.type === "VIP" ? (
+                        <Badge variant="purple" size="sm">
+                          VIP Customer
+                        </Badge>
+                      ) : history.customer.type === "Wholesale" ? (
+                        <Badge variant="info" size="sm">
+                          Wholesale
+                        </Badge>
+                      ) : (
+                        <Badge variant="slate" size="sm">
+                          Regular
+                        </Badge>
+                      )}
 
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
-                  <Input
-                    label="Phone"
-                    value={activeCustomerDraft.phone}
-                    onChange={(event) => updateActiveCustomerDraft({ phone: event.target.value })}
-                    placeholder="01XXXXXXXXX"
-                  />
+                      {canEditCustomer ? (
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={handleOpenEditModal}
+                          className="ml-1 inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
+                        >
+                          <Pencil size={11} />
+                          Edit Profile
+                        </Button>
+                      ) : null}
+                    </div>
 
-                  <Input
-                    label="Name"
-                    value={activeCustomerDraft.name}
-                    onChange={(event) => updateActiveCustomerDraft({ name: event.target.value })}
-                    placeholder="Customer name"
-                  />
+                    <p className="font-mono text-xs text-slate-500 mt-0.5">
+                      {history.customer.phone}
+                    </p>
 
-                  <Input
-                    label="Address"
-                    value={activeCustomerDraft.address}
-                    onChange={(event) => updateActiveCustomerDraft({ address: event.target.value })}
-                    placeholder="Customer address"
-                    className="md:col-span-2"
-                  />
+                    {history.customer.address ? (
+                      <p className="text-xs text-slate-500 mt-1">{history.customer.address}</p>
+                    ) : null}
 
-                  <label className="flex flex-col gap-1.5 md:col-span-2">
-                    <span className="text-xs font-medium text-slate-600">Customer Note</span>
-                    <textarea
-                      value={activeCustomerDraft.note}
-                      onChange={(event) => updateActiveCustomerDraft({ note: event.target.value })}
-                      placeholder="Internal note for this customer"
-                      rows={4}
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                    />
-                  </label>
-                </div>
+                    {history.customer.note ? (
+                      <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200/60 rounded px-2 py-1 mt-2">
+                        <span className="font-semibold text-slate-700">Note:</span> {history.customer.note}
+                      </p>
+                    ) : null}
+                  </div>
 
-                <div className="mt-4 flex items-center justify-end">
-                  <Button onClick={() => updateCustomerMutation.mutate()} disabled={updateCustomerMutation.isPending}>
-                    {updateCustomerMutation.isPending ? "Updating..." : "Update Customer"}
-                  </Button>
-                </div>
-              </Card>
-            ) : (
-              <Card className="p-4 text-sm text-amber-700">
-                You have view-only access for customers. Ask admin to grant customer edit permission.
-              </Card>
-            )}
-
-            {canEditCustomer ? (
-              <Card className="p-4">
-                <h4 className="text-sm font-semibold text-slate-900">Collect Due Payment</h4>
-
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
-                  <Input
-                    label="Amount"
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
-                    placeholder="0.00"
-                  />
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-slate-600">Apply To Sale (Optional)</span>
-                    <select
-                      className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-                      value={saleId}
-                      onChange={(event) => setSaleId(event.target.value)}
+                  <div className="text-right">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400 tracking-wider">
+                      Outstanding Due
+                    </p>
+                    <p
+                      className={`text-lg font-extrabold tabular-nums ${
+                        Number(history.customer.due) > 0 ? "text-rose-600" : "text-emerald-600"
+                      }`}
                     >
-                      <option value="">Auto allocate to oldest due sales</option>
-                      {history.outstanding_sales.map((sale) => (
-                        <option key={sale.id} value={sale.id}>
-                          Sale #{sale.id} - Due {formatTaka(sale.due)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <Input
-                    label="Note"
-                    value={note}
-                    onChange={(event) => setNote(event.target.value)}
-                    placeholder="Optional note"
-                    className="md:col-span-2"
-                  />
+                      {formatTaka(history.customer.due)}
+                    </p>
+                  </div>
                 </div>
 
-                <div className="mt-4 flex items-center justify-between gap-3">
-                  <p className="text-xs text-slate-500">
-                    Total due: <span className="font-semibold text-amber-700">{formatTaka(history.customer.due)}</span>
-                  </p>
-                  <Button onClick={() => collectDueMutation.mutate()} disabled={collectDueMutation.isPending}>
-                    {collectDueMutation.isPending ? "Collecting..." : "Collect Due"}
-                  </Button>
+                {/* KPI Metrics */}
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  <div className="rounded-lg bg-slate-50 p-2.5 text-center">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Total Spent</p>
+                    <p className="font-bold text-slate-900 tabular-nums text-xs mt-0.5">
+                      {formatTaka(history.summary.total_sales)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2.5 text-center">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Due Recovered</p>
+                    <p className="font-bold text-emerald-600 tabular-nums text-xs mt-0.5">
+                      {formatTaka(history.summary.total_due_paid)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-2.5 text-center">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Loyalty Points</p>
+                    <p className="font-bold text-slate-900 tabular-nums text-xs mt-0.5">
+                      {history.customer.loyalty_points}
+                    </p>
+                  </div>
                 </div>
               </Card>
-            ) : null}
 
-            <Card className="overflow-hidden">
-              <div className="border-b border-slate-200 px-4 py-3">
-                <h4 className="text-sm font-semibold text-slate-900">Recent Sales</h4>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Sale</th>
-                      <th className="px-3 py-2 text-right">Total</th>
-                      <th className="px-3 py-2 text-right">Paid</th>
-                      <th className="px-3 py-2 text-right">Due</th>
-                      <th className="px-3 py-2 text-left">Date</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {history.sales.length === 0 ? (
+              {/* Due Collection Action Box */}
+              {canEditCustomer && Number(history.customer.due) > 0 ? (
+                <Card className="p-4 border-amber-200/80 bg-amber-50/30">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                    Collect Due Payment
+                  </h4>
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-12">
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-medium text-slate-700">Amount (৳) *</label>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-bold focus:border-slate-900 focus:outline-none tabular-nums"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-5">
+                      <label className="block text-xs font-medium text-slate-700">
+                        Apply To Sale
+                      </label>
+                      <select
+                        value={saleId}
+                        onChange={(e) => setSaleId(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+                      >
+                        <option value="">Auto-allocate (Oldest first)</option>
+                        {history.outstanding_sales.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            Invoice #{s.id} - Due {formatTaka(s.due)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-3 flex items-end">
+                      <Button
+                        onClick={() => collectDueMutation.mutate()}
+                        disabled={collectDueMutation.isPending || !amount}
+                        isLoading={collectDueMutation.isPending}
+                        size="sm"
+                        className="h-9 w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs"
+                      >
+                        Collect Due
+                      </Button>
+                    </div>
+                  </div>
+                </Card>
+              ) : null}
+
+              {/* Sales Ledger History */}
+              <Card className="overflow-hidden">
+                <div className="border-b border-slate-100 p-3">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Purchase Order History
+                  </h4>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-xs">
+                    <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500 border-b border-slate-100">
                       <tr>
-                        <td className="px-3 py-6 text-center text-slate-500" colSpan={5}>
-                          No sales found
-                        </td>
+                        <th className="p-2.5 text-left">Invoice</th>
+                        <th className="p-2.5 text-right">Total</th>
+                        <th className="p-2.5 text-right">Paid</th>
+                        <th className="p-2.5 text-right">Due</th>
+                        <th className="p-2.5 text-right">Date</th>
                       </tr>
-                    ) : (
-                      history.sales.map((sale) => (
-                        <tr key={sale.id} className="border-t border-slate-100">
-                          <td className="px-3 py-2 font-medium text-slate-900">
-                            <Link href={`/sales?saleId=${sale.id}`} className="text-blue-700 hover:underline">
-                              #{sale.id}
-                            </Link>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {history.sales.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-6 text-center text-slate-400">
+                            No purchases recorded.
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{formatTaka(sale.total)}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{formatTaka(sale.paid)}</td>
-                          <td className="px-3 py-2 text-right tabular-nums text-amber-700">
-                            {formatTaka(sale.due)}
-                          </td>
-                          <td className="px-3 py-2 text-xs text-slate-500">{formatDateTime(sale.created_at)}</td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-
-            <Card className="overflow-hidden">
-              <div className="border-b border-slate-200 px-4 py-3">
-                <h4 className="text-sm font-semibold text-slate-900">Due Payment History</h4>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Payment</th>
-                      <th className="px-3 py-2 text-left">Sale</th>
-                      <th className="px-3 py-2 text-right">Amount</th>
-                      <th className="px-3 py-2 text-left">Collected By</th>
-                      <th className="px-3 py-2 text-left">Date</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {history.due_payments.length === 0 ? (
-                      <tr>
-                        <td className="px-3 py-6 text-center text-slate-500" colSpan={5}>
-                          No due payments recorded
-                        </td>
-                      </tr>
-                    ) : (
-                      history.due_payments.map((payment) => (
-                        <tr key={payment.id} className="border-t border-slate-100">
-                          <td className="px-3 py-2 text-xs text-slate-600">{payment.note || "-"}</td>
-                          <td className="px-3 py-2 text-slate-700">
-                            {payment.sale_id ? (
-                              <Link href={`/sales?saleId=${payment.sale_id}`} className="text-blue-700 hover:underline">
-                                #{payment.sale_id}
+                      ) : (
+                        history.sales.map((sale) => (
+                          <tr key={sale.id} className="hover:bg-slate-50/60 transition-colors">
+                            <td className="p-2.5 font-semibold text-blue-600">
+                              <Link href={`/sales?saleId=${sale.id}`} className="hover:underline">
+                                #{sale.id}
                               </Link>
-                            ) : "Auto"}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-emerald-700">
-                            {formatTaka(payment.amount)}
-                          </td>
-                          <td className="px-3 py-2 text-slate-700">{payment.created_by_name || "System"}</td>
-                          <td className="px-3 py-2 text-xs text-slate-500">
-                            {formatDateTime(payment.created_at)}
-                          </td>
+                            </td>
+                            <td className="p-2.5 text-right font-bold text-slate-900 tabular-nums">
+                              {formatTaka(sale.total)}
+                            </td>
+                            <td className="p-2.5 text-right tabular-nums text-slate-600">
+                              {formatTaka(sale.paid)}
+                            </td>
+                            <td className="p-2.5 text-right tabular-nums font-semibold">
+                              {Number(sale.due) > 0 ? (
+                                <span className="text-rose-600">{formatTaka(sale.due)}</span>
+                              ) : (
+                                <span className="text-slate-400">৳0.00</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-right text-slate-400 tabular-nums text-[11px]">
+                              {formatDateTime(sale.created_at)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+
+              {/* Due Payments Recovery Log */}
+              {history.due_payments.length > 0 ? (
+                <Card className="overflow-hidden">
+                  <div className="border-b border-slate-100 p-3">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Due Recovery Records
+                    </h4>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full text-xs">
+                      <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500 border-b border-slate-100">
+                        <tr>
+                          <th className="p-2.5 text-left">Invoice Ref</th>
+                          <th className="p-2.5 text-right">Amount Paid</th>
+                          <th className="p-2.5 text-left">Collected By</th>
+                          <th className="p-2.5 text-right">Date</th>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          </>
-        ) : null}
-      </section>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {history.due_payments.map((p) => (
+                          <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
+                            <td className="p-2.5 font-medium text-slate-700">
+                              {p.sale_id ? `#${p.sale_id}` : "Account Credit"}
+                            </td>
+                            <td className="p-2.5 text-right font-bold text-emerald-600 tabular-nums">
+                              +{formatTaka(p.amount)}
+                            </td>
+                            <td className="p-2.5 text-slate-500">{p.created_by_name || "Staff"}</td>
+                            <td className="p-2.5 text-right text-slate-400 tabular-nums text-[11px]">
+                              {formatDateTime(p.created_at)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              ) : null}
+            </>
+          )}
+        </section>
       </div>
+
+      {/* Edit Customer Profile Modal */}
+      <Modal
+        isOpen={isEditModalOpen}
+        onClose={() => setIsEditModalOpen(false)}
+        title="Edit Customer Profile"
+        description="Update customer contact information, address, and remarks."
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateCustomerMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Phone Number *</label>
+            <input
+              type="text"
+              required
+              value={editFormData.phone}
+              onChange={(e) => setEditFormData((prev) => ({ ...prev, phone: e.target.value }))}
+              placeholder="e.g. 01712345678"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-mono focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Full Name</label>
+            <input
+              type="text"
+              value={editFormData.name}
+              onChange={(e) => setEditFormData((prev) => ({ ...prev, name: e.target.value }))}
+              placeholder="e.g. Masud Rana"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Address</label>
+            <input
+              type="text"
+              value={editFormData.address}
+              onChange={(e) => setEditFormData((prev) => ({ ...prev, address: e.target.value }))}
+              placeholder="e.g. House 12, Road 4, Dhanmondi, Dhaka"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Remarks / Customer Notes</label>
+            <textarea
+              rows={3}
+              value={editFormData.note}
+              onChange={(e) => setEditFormData((prev) => ({ ...prev, note: e.target.value }))}
+              placeholder="Special credit limits, instructions, or notes..."
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsEditModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              isLoading={updateCustomerMutation.isPending}
+              disabled={updateCustomerMutation.isPending || !editFormData.phone.trim()}
+              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              Save Changes
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create New Customer Modal */}
+      <Modal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+        title="Add New Customer"
+        description="Register a new customer profile."
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            createCustomerMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Phone Number *</label>
+            <input
+              type="text"
+              required
+              value={createFormData.phone}
+              onChange={(e) => setCreateFormData((prev) => ({ ...prev, phone: e.target.value }))}
+              placeholder="e.g. 01712345678"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-mono focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Full Name</label>
+            <input
+              type="text"
+              value={createFormData.name}
+              onChange={(e) => setCreateFormData((prev) => ({ ...prev, name: e.target.value }))}
+              placeholder="e.g. Rahim Ahmed"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Customer Type</label>
+            <select
+              value={createFormData.type}
+              onChange={(e) =>
+                setCreateFormData((prev) => ({
+                  ...prev,
+                  type: e.target.value as "VIP" | "Regular" | "Wholesale",
+                }))
+              }
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+            >
+              <option value="Regular">Regular Customer</option>
+              <option value="VIP">VIP Customer</option>
+              <option value="Wholesale">Wholesale Customer</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Address</label>
+            <input
+              type="text"
+              value={createFormData.address}
+              onChange={(e) => setCreateFormData((prev) => ({ ...prev, address: e.target.value }))}
+              placeholder="e.g. Mirpur 10, Dhaka"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Remarks / Note</label>
+            <textarea
+              rows={3}
+              value={createFormData.note}
+              onChange={(e) => setCreateFormData((prev) => ({ ...prev, note: e.target.value }))}
+              placeholder="Optional notes or references..."
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsCreateModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              isLoading={createCustomerMutation.isPending}
+              disabled={createCustomerMutation.isPending || !createFormData.phone.trim()}
+              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              Create Customer
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

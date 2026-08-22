@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/Button";
+import { Boxes, ClipboardList, FileClock, ShoppingCart } from "lucide-react";
 
 type ShortcutConfig = {
   id: string;
@@ -11,40 +11,45 @@ type ShortcutConfig = {
   href: string;
   key: string;
   hotkey: string;
+  icon: typeof ShoppingCart;
 };
 
 const shortcuts: ShortcutConfig[] = [
   {
     id: "new-sale",
-    label: "New Sale",
-    description: "Open POS checkout",
+    label: "Point of Sale",
+    description: "Launch checkout counter",
     href: "/pos",
     key: "n",
     hotkey: "Alt+N",
+    icon: ShoppingCart,
   },
   {
     id: "add-product",
-    label: "Add Product",
-    description: "Go to products module",
+    label: "Product Catalog",
+    description: "Manage products & prices",
     href: "/products",
     key: "p",
     hotkey: "Alt+P",
+    icon: Boxes,
   },
   {
     id: "edit-stock",
-    label: "Update Stock",
-    description: "Open stock management",
+    label: "Stock Movement",
+    description: "Restock & adjustments",
     href: "/stock",
     key: "k",
     hotkey: "Alt+K",
+    icon: ClipboardList,
   },
   {
     id: "sales-history",
     label: "Sales History",
-    description: "Inspect sell and due status",
+    description: "Invoices & credit dues",
     href: "/sales",
     key: "h",
     hotkey: "Alt+H",
+    icon: FileClock,
   },
 ];
 
@@ -88,35 +93,35 @@ export function DashboardShortcuts() {
   }, [router]);
 
   return (
-    <div className="space-y-3">
-      <div className="flex gap-3">
-        {shortcuts.map((shortcut) => (
-          <div key={shortcut.id} className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white p-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900">{shortcut.label}</p>
-                <p className="mt-1 text-xs text-slate-500">{shortcut.description}</p>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {shortcuts.map((shortcut) => {
+        const Icon = shortcut.icon;
+        return (
+          <button
+            key={shortcut.id}
+            type="button"
+            onClick={() => router.push(shortcut.href)}
+            className="group flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-3.5 text-left shadow-2xs transition-all hover:border-slate-300 hover:shadow-xs cursor-pointer"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 group-hover:bg-slate-900 group-hover:text-white transition-colors">
+                <Icon size={14} />
               </div>
-              <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">
+              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-mono text-slate-500">
                 {shortcut.hotkey}
               </span>
             </div>
 
-            <Button
-              className="mt-3 w-full"
-              variant="secondary"
-              size="sm"
-              onClick={() => router.push(shortcut.href)}
-            >
-              Open
-            </Button>
-          </div>
-        ))}
-      </div>
-
-      <p className="text-xs text-slate-500">
-        Keyboard shortcuts work inside dashboard view only and do not trigger while typing in input fields.
-      </p>
+            <div className="mt-3">
+              <p className="text-xs font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
+                {shortcut.label}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{shortcut.description}</p>
+            </div>
+          </button>
+        );
+      })}
     </div>
   );
 }
+

@@ -2,10 +2,21 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  DollarSign,
+  Receipt,
+  RotateCcw,
+  Search,
+  User,
+} from "lucide-react";
 import toast from "react-hot-toast";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import { StatCard } from "@/components/ui/StatCard";
 import { formatDateTime, formatTaka } from "@/lib/utils";
 
@@ -151,37 +162,20 @@ function resolveRefundBadge(sale: SaleListItem) {
   const remainingQty = Math.max(totalQty - refundedQty, 0);
 
   if (refundedQty > 0 && remainingQty <= 0) {
-    return {
-      label: "Refunded",
-      className: "bg-red-100 text-red-700",
-    };
+    return <Badge variant="danger" size="sm" dot>Refunded</Badge>;
   }
 
   if (refundedQty > 0 && remainingQty > 0) {
-    return {
-      label: "Partially Refunded",
-      className: "bg-amber-100 text-amber-700",
-    };
+    return <Badge variant="warning" size="sm" dot>Partial Return</Badge>;
   }
 
-  if (remainingQty > 0) {
-    return {
-      label: "Refundable",
-      className: "bg-blue-100 text-blue-700",
-    };
-  }
-
-  return {
-    label: "Not Refundable",
-    className: "bg-slate-100 text-slate-600",
-  };
+  return null;
 }
 
 function generateIdempotencyKey(prefix: string) {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return `${prefix}-${crypto.randomUUID()}`;
   }
-
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
@@ -195,74 +189,36 @@ async function fetchSalesList(filters: {
   pageSize: number;
 }) {
   const params = new URLSearchParams();
-
-  if (filters.search.trim()) {
-    params.set("q", filters.search.trim());
-  }
-
-  if (filters.fromDate) {
-    params.set("from", filters.fromDate);
-  }
-
-  if (filters.toDate) {
-    params.set("to", filters.toDate);
-  }
-
-  if (filters.dueOnly) {
-    params.set("dueOnly", "1");
-  }
-
-  if (filters.refundFilter !== "all") {
-    params.set("refundFilter", filters.refundFilter);
-  }
-
+  if (filters.search.trim()) params.set("q", filters.search.trim());
+  if (filters.fromDate) params.set("from", filters.fromDate);
+  if (filters.toDate) params.set("to", filters.toDate);
+  if (filters.dueOnly) params.set("dueOnly", "1");
+  if (filters.refundFilter !== "all") params.set("refundFilter", filters.refundFilter);
   params.set("page", String(filters.page));
   params.set("pageSize", String(filters.pageSize));
 
   const query = params.toString();
-  const res = await fetch(query ? `/api/sales?${query}` : "/api/sales", {
-    cache: "no-store",
-  });
-
+  const res = await fetch(query ? `/api/sales?${query}` : "/api/sales", { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<SalesListResponse> | ApiErrorPayload;
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to load sales");
-  }
-
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load sales");
   return payload.data;
 }
 
 async function fetchSaleDetails(saleId: number) {
-  const res = await fetch(`/api/sales/${saleId}`, {
-    cache: "no-store",
-  });
-
+  const res = await fetch(`/api/sales/${saleId}`, { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<SaleDetailResponse> | ApiErrorPayload;
-  if (!res.ok || !payload.success) {
-    throw new Error((payload as ApiErrorPayload).message ?? "Failed to load sale details");
-  }
-
+  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load sale details");
   return payload.data;
 }
 
 export default function SalesPage() {
   const queryClient = useQueryClient();
   const initialRouteSaleId = useMemo(() => {
-    if (typeof window === "undefined") {
-      return null;
-    }
-
+    if (typeof window === "undefined") return null;
     const routeSaleIdText = new URLSearchParams(window.location.search).get("saleId")?.trim() ?? "";
-    if (!/^\d+$/.test(routeSaleIdText)) {
-      return null;
-    }
-
+    if (!/^\d+$/.test(routeSaleIdText)) return null;
     const routeSaleId = Number(routeSaleIdText);
-    if (!Number.isFinite(routeSaleId) || routeSaleId <= 0) {
-      return null;
-    }
-
-    return routeSaleId;
+    return Number.isFinite(routeSaleId) && routeSaleId > 0 ? routeSaleId : null;
   }, []);
 
   const [search, setSearch] = useState(initialRouteSaleId ? String(initialRouteSaleId) : "");
@@ -278,21 +234,18 @@ export default function SalesPage() {
   const [refundNote, setRefundNote] = useState("");
   const [refundQuantities, setRefundQuantities] = useState<Record<string, string>>({});
 
-  const {
-    data: salesData,
-    isLoading: salesLoading,
-    isError: salesError,
-  } = useQuery({
+  const { data: salesData, isLoading: salesLoading } = useQuery({
     queryKey: ["sales-history", search, fromDate, toDate, dueOnly, refundFilter, page, pageSize],
-    queryFn: () => fetchSalesList({
-      search,
-      fromDate,
-      toDate,
-      dueOnly,
-      refundFilter,
-      page,
-      pageSize,
-    }),
+    queryFn: () =>
+      fetchSalesList({
+        search,
+        fromDate,
+        toDate,
+        dueOnly,
+        refundFilter,
+        page,
+        pageSize,
+      }),
   });
 
   const sales = useMemo(() => salesData?.sales ?? [], [salesData]);
@@ -308,82 +261,63 @@ export default function SalesPage() {
   );
 
   const pagination = useMemo(
-    () => salesData?.pagination ?? {
-      page,
-      page_size: pageSize,
-      total_count: sales.length,
-      total_pages: 1,
-    },
+    () =>
+      salesData?.pagination ?? {
+        page,
+        page_size: pageSize,
+        total_count: sales.length,
+        total_pages: 1,
+      },
     [salesData, page, pageSize, sales.length],
   );
 
-  const showingFrom =
-    pagination.total_count === 0 ? 0 : (pagination.page - 1) * pagination.page_size + 1;
-  const showingTo =
-    pagination.total_count === 0
-      ? 0
-      : Math.min(pagination.page * pagination.page_size, pagination.total_count);
-
   const activeSaleId = useMemo(() => {
-    if (sales.length === 0) {
-      return null;
-    }
-
-    if (selectedSaleId && sales.some((sale) => sale.id === selectedSaleId)) {
-      return selectedSaleId;
-    }
-
+    if (sales.length === 0) return null;
+    if (selectedSaleId && sales.some((sale) => sale.id === selectedSaleId)) return selectedSaleId;
     return sales[0].id;
   }, [sales, selectedSaleId]);
 
-  const activeSale = useMemo(
-    () => sales.find((sale) => sale.id === activeSaleId) ?? null,
-    [activeSaleId, sales],
-  );
-
-  const {
-    data: saleDetail,
-    isLoading: saleDetailLoading,
-    isError: saleDetailError,
-  } = useQuery({
+  const { data: saleDetail } = useQuery({
     queryKey: ["sale-detail", activeSaleId],
     queryFn: () => fetchSaleDetails(activeSaleId as number),
     enabled: Boolean(activeSaleId),
   });
 
-  const selectedRefundItems = useMemo(() => {
-    if (!saleDetail) {
-      return [] as Array<{ sale_item_id: string; quantity: number }>;
+  // Calculate already refunded units per sale item
+  const refundedQuantityByItemId = useMemo(() => {
+    const map: Record<string, number> = {};
+    if (!saleDetail?.refunds) return map;
+    for (const refund of saleDetail.refunds) {
+      for (const rItem of refund.items ?? []) {
+        map[rItem.sale_item_id] = (map[rItem.sale_item_id] ?? 0) + Number(rItem.quantity);
+      }
     }
+    return map;
+  }, [saleDetail]);
 
+  const selectedRefundItems = useMemo(() => {
+    if (!saleDetail) return [];
     const selected: Array<{ sale_item_id: string; quantity: number }> = [];
 
     for (const item of saleDetail.items) {
       const rawValue = refundQuantities[item.id] ?? "";
       const parsed = Number(rawValue);
+      if (!Number.isFinite(parsed)) continue;
 
-      if (!Number.isFinite(parsed)) {
-        continue;
-      }
+      const alreadyRefunded = refundedQuantityByItemId[item.id] ?? 0;
+      const maxRefundable = Math.max(item.quantity - alreadyRefunded, 0);
 
-      const safeQuantity = Math.min(Math.max(Math.floor(parsed), 0), item.quantity);
+      const safeQuantity = Math.min(Math.max(Math.floor(parsed), 0), maxRefundable);
       if (safeQuantity > 0) {
-        selected.push({
-          sale_item_id: item.id,
-          quantity: safeQuantity,
-        });
+        selected.push({ sale_item_id: item.id, quantity: safeQuantity });
       }
     }
-
     return selected;
-  }, [refundQuantities, saleDetail]);
+  }, [refundQuantities, saleDetail, refundedQuantityByItemId]);
 
   const collectDueMutation = useMutation({
     mutationFn: async () => {
-      if (!activeSaleId) {
-        throw new Error("Select a sale first");
-      }
-
+      if (!activeSaleId) throw new Error("Select a sale first");
       const parsedAmount = Number(dueAmount);
       if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
         throw new Error("Enter a valid payment amount");
@@ -403,35 +337,26 @@ export default function SalesPage() {
 
       const payload = (await res.json()) as ApiSuccess<unknown> | ApiErrorPayload;
       if (!res.ok || !payload.success) {
-        throw new Error((payload as ApiErrorPayload).message ?? "Failed to collect due payment");
+        throw new Error((payload as ApiErrorPayload).message ?? "Failed to collect due");
       }
     },
     onSuccess: async () => {
-      toast.success("Due payment collected");
+      toast.success("Due payment collected successfully");
       setDueAmount("");
       setDueNote("");
-
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["sales-history"] }),
         queryClient.invalidateQueries({ queryKey: ["sale-detail", activeSaleId] }),
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
-        queryClient.invalidateQueries({ queryKey: ["customer-history"] }),
       ]);
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const refundMutation = useMutation({
     mutationFn: async () => {
-      if (!activeSaleId) {
-        throw new Error("Select a sale first");
-      }
-
-      if (selectedRefundItems.length === 0) {
-        throw new Error("Select at least one product and quantity to refund");
-      }
+      if (!activeSaleId) throw new Error("Select a sale first");
+      if (selectedRefundItems.length === 0) throw new Error("Select at least one item to refund");
 
       const res = await fetch(`/api/sales/${activeSaleId}/refund`, {
         method: "POST",
@@ -440,8 +365,9 @@ export default function SalesPage() {
           "Idempotency-Key": generateIdempotencyKey("sale-refund"),
         },
         body: JSON.stringify({
-          items: selectedRefundItems,
           note: refundNote.trim() || null,
+          refund_note: refundNote.trim() || null,
+          items: selectedRefundItems,
         }),
       });
 
@@ -451,658 +377,584 @@ export default function SalesPage() {
       }
     },
     onSuccess: async () => {
-      toast.success("Refund processed successfully");
+      toast.success("Refund processed and inventory stock restored");
       setRefundNote("");
       setRefundQuantities({});
-
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["sales-history"] }),
         queryClient.invalidateQueries({ queryKey: ["sale-detail", activeSaleId] }),
         queryClient.invalidateQueries({ queryKey: ["stock-module"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-overview"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-range"] }),
-        queryClient.invalidateQueries({ queryKey: ["reports-products"] }),
+        queryClient.invalidateQueries({ queryKey: ["products"] }),
       ]);
     },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      {/* Top Stat Cards */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Current Total Sales (30 Days)"
+          title="30-Day Transactions"
           value={String(stats.total_sells_30d)}
           accent="blue"
+          icon={<Receipt size={15} />}
+          hint="Completed checkout orders"
         />
-
-        <StatCard
-          title="Total Customers"
-          value={String(stats.total_customers)}
-          accent="green"
-        />
-
-        <StatCard
-          title="New Customers (30 Days)"
-          value={String(stats.new_customers_30d)}
-          accent="blue"
-        />
-
-        <button
-          type="button"
+        <div
           onClick={() => {
             setDueOnly((prev) => !prev);
             setPage(1);
           }}
-          className="rounded-xl text-left transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-          aria-pressed={dueOnly}
-          aria-label="Toggle due-only sales filter"
-          title={dueOnly ? "Show all sales" : "Show only due sales"}
+          className="cursor-pointer"
         >
           <StatCard
-            title="Pending Dues Count"
+            title="Pending Due Invoices"
             value={String(stats.pending_dues_count)}
-            accent="orange"
-            hint={dueOnly ? "Filter active" : "Click to filter"}
+            accent={stats.pending_dues_count > 0 ? "orange" : "slate"}
+            icon={<CreditCard size={15} />}
+            hint={dueOnly ? "Filter active (Showing dues)" : "Click to show due invoices"}
           />
-        </button>
+        </div>
+        <StatCard
+          title="Total Registered Clients"
+          value={String(stats.total_customers)}
+          accent="slate"
+          icon={<User size={15} />}
+          hint={`+${stats.new_customers_30d} new in 30 days`}
+        />
+        <StatCard
+          title="Period Revenue"
+          value={formatTaka(salesData?.summary?.gross_total ?? 0)}
+          accent="green"
+          icon={<DollarSign size={15} />}
+          hint="Total sales in current scope"
+        />
       </div>
 
-      <Card className="p-4">
-        <h3 className="text-sm font-semibold text-slate-900">Search & Filter Sales</h3>
+      {/* 2-Column Ledger & Inspector */}
+      <div className="grid gap-6 xl:grid-cols-12">
+        {/* Sales Transactions Ledger (7 cols) */}
+        <section className="space-y-3 xl:col-span-7">
+          <Card className="overflow-hidden">
+            <div className="border-b border-slate-100 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold tracking-tight text-slate-900">
+                  Sales Ledger
+                </h3>
 
-        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-12">
-          <div className="xl:col-span-5">
-            <Input
-              label="Search"
-              placeholder="Sale #, phone, or customer name"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
-
-          <div className="xl:col-span-2">
-            <Input
-              label="From Date"
-              type="date"
-              value={fromDate}
-              onChange={(event) => {
-                setFromDate(event.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
-
-          <div className="xl:col-span-2">
-            <Input
-              label="To Date"
-              type="date"
-              value={toDate}
-              onChange={(event) => {
-                setToDate(event.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
-
-          <div className="xl:col-span-3">
-            <span className="text-xs font-medium text-slate-600">Due Filter</span>
-            <label className="mt-1 flex h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={dueOnly}
-                onChange={(event) => {
-                  setDueOnly(event.target.checked);
-                  setPage(1);
-                }}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
-              />
-              Show only due sales
-            </label>
-          </div>
-
-          <div className="md:col-span-2 xl:col-span-12">
-            <div className="flex justify-center overflow-x-auto">
-              <div className="inline-flex min-w-max items-center gap-4 px-1">
-                <div className="inline-flex items-center gap-2">
-                  <span className="text-xs font-medium text-slate-600">Refund</span>
-                  <select
-                    className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"
-                    value={refundFilter}
-                    onChange={(event) => {
-                      setRefundFilter(event.target.value as RefundFilter);
+                {/* Filter Pills */}
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => {
+                      setRefundFilter("all");
                       setPage(1);
                     }}
-                    aria-label="Refund filter"
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
+                      refundFilter === "all"
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
                   >
-                    <option value="all">All</option>
-                    <option value="refundable">Refundable</option>
-                    <option value="refunded">Refunded</option>
-                  </select>
+                    All Orders
+                  </button>
+                  <button
+                    onClick={() => {
+                      setRefundFilter("refunded");
+                      setPage(1);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors flex items-center gap-1 ${
+                      refundFilter === "refunded"
+                        ? "bg-rose-600 text-white"
+                        : "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                    }`}
+                  >
+                    <RotateCcw size={11} />
+                    Returns / Refunds
+                  </button>
+                  <button
+                    onClick={() => {
+                      setRefundFilter("refundable");
+                      setPage(1);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
+                      refundFilter === "refundable"
+                        ? "bg-blue-600 text-white"
+                        : "bg-blue-50 text-blue-700 hover:bg-blue-100"
+                    }`}
+                  >
+                    Refundable
+                  </button>
+                </div>
+              </div>
+
+              {/* Search and Date Range Toolbar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[200px] flex-1">
+                  <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search by invoice # or phone..."
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 pl-8 pr-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+                  />
                 </div>
 
+                <div className="flex items-center gap-1">
+                  <input
+                    type="date"
+                    value={fromDate}
+                    onChange={(e) => {
+                      setFromDate(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-2 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+                  />
+                  <span className="text-xs text-slate-400">to</span>
+                  <input
+                    type="date"
+                    value={toDate}
+                    onChange={(e) => {
+                      setToDate(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-2 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                  <tr>
+                    <th className="p-3 text-left">Invoice</th>
+                    <th className="p-3 text-left">Customer</th>
+                    <th className="p-3 text-right">Total</th>
+                    <th className="p-3 text-right">Due</th>
+                    <th className="p-3 text-left">Status</th>
+                    <th className="p-3 text-right">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {salesLoading ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        Loading sales transactions...
+                      </td>
+                    </tr>
+                  ) : sales.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        No transactions match your search.
+                      </td>
+                    </tr>
+                  ) : (
+                    sales.map((sale) => {
+                      const isSelected = sale.id === activeSaleId;
+                      const hasDue = parseNumber(sale.due) > 0;
+                      const refundBadge = resolveRefundBadge(sale);
+
+                      return (
+                        <tr
+                          key={sale.id}
+                          onClick={() => {
+                            setSelectedSaleId(sale.id);
+                            setDueAmount("");
+                            setDueNote("");
+                            setRefundNote("");
+                            setRefundQuantities({});
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            isSelected ? "bg-blue-50/70" : "hover:bg-slate-50/60"
+                          }`}
+                        >
+                          <td className="p-3 font-semibold text-slate-900">#{sale.id}</td>
+                          <td className="p-3">
+                            <p className="font-medium text-slate-900">
+                              {sale.customer_name || "Walk-in"}
+                            </p>
+                            <p className="font-mono text-[10px] text-slate-400">{sale.customer_phone}</p>
+                          </td>
+                          <td className="p-3 text-right font-bold text-slate-900 tabular-nums">
+                            {formatTaka(sale.total)}
+                          </td>
+                          <td className="p-3 text-right tabular-nums">
+                            {hasDue ? (
+                              <span className="font-bold text-rose-600">{formatTaka(sale.due)}</span>
+                            ) : (
+                              <span className="text-slate-400">৳0.00</span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="flex flex-col gap-1 items-start">
+                              {hasDue ? (
+                                <Badge variant="warning" size="sm" dot>
+                                  Due
+                                </Badge>
+                              ) : (
+                                <Badge variant="success" size="sm">
+                                  Paid
+                                </Badge>
+                              )}
+                              {refundBadge}
+                            </div>
+                          </td>
+                          <td className="p-3 text-right text-slate-400 tabular-nums text-[11px]">
+                            {formatDateTime(sale.created_at)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination */}
+            <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
+              <span>{pagination.total_count} total sales</span>
+              <div className="flex items-center gap-1">
                 <Button
+                  size="xs"
                   variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setSearch("");
-                    setFromDate("");
-                    setToDate("");
-                    setDueOnly(false);
-                    setRefundFilter("all");
-                    setPage(1);
-                  }}
+                  onClick={() => setPage((p) => Math.max(p - 1, 1))}
+                  disabled={page <= 1}
                 >
-                  Clear Filters
+                  <ChevronLeft size={12} />
+                </Button>
+                <span className="px-2 font-mono text-[11px]">
+                  {page} / {pagination.total_pages}
+                </span>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => setPage((p) => Math.min(p + 1, pagination.total_pages))}
+                  disabled={page >= pagination.total_pages}
+                >
+                  <ChevronRight size={12} />
                 </Button>
               </div>
             </div>
-          </div>
-        </div>
-      </Card>
-
-      <div className="grid gap-4 xl:grid-cols-12">
-        <section className="xl:col-span-7">
-          <Card className="overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3">
-              <h3 className="text-sm font-semibold text-slate-900">Sales List</h3>
-            </div>
-
-            {salesLoading ? <p className="px-4 py-6 text-sm text-slate-500">Loading sales...</p> : null}
-            {salesError ? (
-              <p className="px-4 py-6 text-sm text-red-600">Unable to load sales. Check your permission.</p>
-            ) : null}
-
-            {!salesLoading && !salesError ? (
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Sale</th>
-                      <th className="px-3 py-2 text-left">Customer</th>
-                      <th className="px-3 py-2 text-left">Items</th>
-                      <th className="px-3 py-2 text-left">Refund</th>
-                      <th className="px-3 py-2 text-right">Total</th>
-                      <th className="px-3 py-2 text-right">Paid</th>
-                      <th className="px-3 py-2 text-right">Due</th>
-                      <th className="px-3 py-2 text-left">Date</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sales.length === 0 ? (
-                      <tr>
-                        <td className="px-3 py-8 text-center text-slate-500" colSpan={8}>
-                          No sales matched the current filters
-                        </td>
-                      </tr>
-                    ) : (
-                      sales.map((sale) => {
-                        const isActive = sale.id === activeSaleId;
-                        const refundBadge = resolveRefundBadge(sale);
-
-                        return (
-                          <tr
-                            key={sale.id}
-                            className={isActive ? "border-t border-slate-100 bg-blue-50" : "border-t border-slate-100"}
-                          >
-                            <td className="px-3 py-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedSaleId(sale.id);
-                                  setDueAmount("");
-                                  setDueNote("");
-                                  setRefundNote("");
-                                  setRefundQuantities({});
-                                }}
-                                className="font-semibold text-blue-700 hover:underline"
-                              >
-                                #{sale.id}
-                              </button>
-                            </td>
-                            <td className="px-3 py-2 text-slate-700">
-                              <p className="font-medium text-slate-900">{sale.customer_name || "Walk-in"}</p>
-                              <p className="text-xs text-slate-500">{sale.customer_phone}</p>
-                            </td>
-                            <td className="px-3 py-2 text-xs text-slate-600">
-                              {sale.item_count} lines / {sale.total_quantity} qty
-                            </td>
-                            <td className="px-3 py-2">
-                              <div className="flex flex-col gap-1">
-                                <span
-                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[11px] font-medium ${refundBadge.className}`}
-                                >
-                                  {refundBadge.label}
-                                </span>
-                                {Number(sale.refund_count ?? 0) > 0 ? (
-                                  <span className="text-[11px] text-slate-500">
-                                    {sale.refund_count} events / {parseNumber(sale.refunded_quantity)} qty
-                                  </span>
-                                ) : null}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatTaka(sale.total)}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatTaka(sale.paid)}</td>
-                            <td
-                              className={
-                                parseNumber(sale.due) > 0
-                                  ? "px-3 py-2 text-right tabular-nums text-amber-700"
-                                  : "px-3 py-2 text-right tabular-nums text-slate-700"
-                              }
-                            >
-                              {formatTaka(sale.due)}
-                            </td>
-                            <td className="px-3 py-2 text-xs text-slate-500">{formatDateTime(sale.created_at)}</td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
-
-            {!salesLoading && !salesError ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3">
-                <p className="text-xs text-slate-600">
-                  Showing {showingFrom}-{showingTo} of {pagination.total_count}
-                </p>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-2 text-xs text-slate-600">
-                    <span>Rows</span>
-                    <select
-                      className="h-8 rounded-md border border-slate-300 px-2 text-xs"
-                      value={String(pagination.page_size)}
-                      onChange={(event) => {
-                        setPageSize(Number(event.target.value));
-                        setPage(1);
-                      }}
-                    >
-                      <option value="10">10</option>
-                      <option value="25">25</option>
-                      <option value="50">50</option>
-                      <option value="100">100</option>
-                    </select>
-                  </label>
-
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setPage((prev) => Math.max(prev - 1, 1))}
-                    disabled={pagination.page <= 1}
-                  >
-                    Previous
-                  </Button>
-
-                  <span className="min-w-24 text-center text-xs text-slate-600">
-                    Page {pagination.page} of {pagination.total_pages}
-                  </span>
-
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      setPage((prev) => Math.min(prev + 1, pagination.total_pages))
-                    }
-                    disabled={pagination.page >= pagination.total_pages}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </div>
-            ) : null}
           </Card>
         </section>
 
+        {/* Invoice Breakdown, Refund History & Actions (5 cols) */}
         <section className="space-y-4 xl:col-span-5">
-          {!activeSaleId ? (
-            <Card className="p-5 text-sm text-slate-600">Select a sale to inspect items and due payment timeline.</Card>
-          ) : null}
-
-          {activeSaleId && saleDetailLoading ? (
-            <Card className="p-5 text-sm text-slate-500">Loading sale details...</Card>
-          ) : null}
-
-          {activeSaleId && saleDetailError ? (
-            <Card className="p-5 text-sm text-red-600">Failed to load selected sale.</Card>
-          ) : null}
-
-          {saleDetail ? (
+          {!saleDetail ? (
+            <Card className="p-12 text-center text-slate-400 text-xs">
+              Select an invoice from the ledger to inspect line items, collect dues, or process refunds.
+            </Card>
+          ) : (
             <>
-              <Card className="p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+              {/* Invoice Summary Card */}
+              <Card className="p-4 space-y-3">
+                <div className="flex items-start justify-between border-b border-slate-100 pb-3">
                   <div>
-                    <h3 className="text-lg font-semibold text-slate-900">Sale #{saleDetail.sale.id}</h3>
-                    <p className="text-xs text-slate-500">Created {formatDateTime(saleDetail.sale.created_at)}</p>
-                    <p className="text-xs text-slate-500">By {saleDetail.sale.created_by_name || "System"}</p>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Invoice #{saleDetail.sale.id}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {formatDateTime(saleDetail.sale.created_at)} &bull; By{" "}
+                      {saleDetail.sale.created_by_name || "Staff"}
+                    </p>
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                    Customer: <span className="font-semibold">{saleDetail.sale.customer_type || "Regular"}</span>
+                  <div className="flex flex-col items-end gap-1">
+                    {parseNumber(saleDetail.sale.due) > 0 ? (
+                      <Badge variant="warning" dot>
+                        Due {formatTaka(saleDetail.sale.due)}
+                      </Badge>
+                    ) : (
+                      <Badge variant="success">Fully Settled</Badge>
+                    )}
+                    {saleDetail.refunds && saleDetail.refunds.length > 0 ? (
+                      <Badge variant="danger" size="sm" dot>
+                        {saleDetail.refunds.length} Refund Event{saleDetail.refunds.length > 1 ? "s" : ""}
+                      </Badge>
+                    ) : null}
                   </div>
                 </div>
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-xs text-slate-500">Total</p>
-                    <p className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
+                <div className="rounded-lg bg-slate-50 p-3 text-xs space-y-1 text-slate-600">
+                  <div className="flex justify-between">
+                    <span>Customer:</span>
+                    <span className="font-semibold text-slate-900">
+                      {saleDetail.sale.customer_name || "Walk-in Customer"} ({saleDetail.sale.customer_phone})
+                    </span>
+                  </div>
+                  {saleDetail.sale.note ? (
+                    <div className="flex justify-between">
+                      <span>Note:</span>
+                      <span className="text-slate-800">{saleDetail.sale.note}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-lg border border-slate-200 bg-white p-2">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Total Net</p>
+                    <p className="font-bold text-slate-900 tabular-nums text-xs mt-0.5">
                       {formatTaka(saleDetail.sale.total)}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-xs text-slate-500">Tendered</p>
-                    <p className="mt-1 text-base font-semibold text-blue-700 tabular-nums">
-                      {formatTaka(saleDetail.sale.tendered)}
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-xs text-slate-500">Paid</p>
-                    <p className="mt-1 text-base font-semibold text-emerald-700 tabular-nums">
+                  <div className="rounded-lg border border-slate-200 bg-white p-2">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Paid Amount</p>
+                    <p className="font-bold text-emerald-600 tabular-nums text-xs mt-0.5">
                       {formatTaka(saleDetail.sale.paid)}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-xs text-slate-500">Current Due</p>
-                    <p className="mt-1 text-base font-semibold text-amber-700 tabular-nums">
+                  <div className="rounded-lg border border-slate-200 bg-white p-2">
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">Due Amount</p>
+                    <p className="font-bold text-rose-600 tabular-nums text-xs mt-0.5">
                       {formatTaka(saleDetail.sale.due)}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <p className="text-xs text-slate-500">Customer Due</p>
-                    <p className="mt-1 text-base font-semibold text-slate-900 tabular-nums">
-                      {formatTaka(saleDetail.sale.customer_due || "0.00")}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                  <p>
-                    <span className="font-medium">Customer:</span>{" "}
-                    {saleDetail.sale.customer_name || "Walk-in"} ({saleDetail.sale.customer_phone})
-                  </p>
-                  {saleDetail.sale.customer_address ? (
-                    <p className="mt-1 text-slate-500">Address: {saleDetail.sale.customer_address}</p>
-                  ) : null}
-                  {saleDetail.sale.note ? (
-                    <p className="mt-1 text-slate-500">Note: {saleDetail.sale.note}</p>
-                  ) : null}
                 </div>
               </Card>
 
+              {/* Due Payment Collection Box */}
               {parseNumber(saleDetail.sale.due) > 0 ? (
-                <Card className="p-4">
-                  <h4 className="text-sm font-semibold text-slate-900">Collect Due For This Sale</h4>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Remaining due: <span className="font-semibold text-amber-700">{formatTaka(saleDetail.sale.due)}</span>
-                  </p>
-
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <Input
-                      label="Amount"
+                <Card className="p-4 border-amber-200/80 bg-amber-50/30">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                    Collect Due For Invoice #{saleDetail.sale.id}
+                  </h4>
+                  <div className="mt-3 flex gap-2">
+                    <input
                       type="number"
-                      min={0}
+                      placeholder="0.00"
+                      min="0.01"
                       step="0.01"
                       value={dueAmount}
-                      onChange={(event) => setDueAmount(event.target.value)}
-                      placeholder="0.00"
+                      onChange={(e) => setDueAmount(e.target.value)}
+                      className="h-9 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-bold focus:border-slate-900 focus:outline-none tabular-nums"
                     />
-                    <Input
-                      label="Note"
-                      value={dueNote}
-                      onChange={(event) => setDueNote(event.target.value)}
-                      placeholder="Optional note"
-                    />
-                  </div>
-
-                  <div className="mt-4 flex justify-end">
-                    <Button onClick={() => collectDueMutation.mutate()} disabled={collectDueMutation.isPending}>
-                      {collectDueMutation.isPending ? "Collecting..." : "Collect Due"}
+                    <Button
+                      onClick={() => collectDueMutation.mutate()}
+                      disabled={collectDueMutation.isPending || !dueAmount}
+                      isLoading={collectDueMutation.isPending}
+                      size="sm"
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs shrink-0"
+                    >
+                      Receive Payment
                     </Button>
                   </div>
                 </Card>
-              ) : (
-                <Card className="p-4 text-sm text-emerald-700">This sale is fully paid.</Card>
-              )}
+              ) : null}
 
-              <Card className="p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-900">Refund Products From This Sale</h4>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Select product quantities to refund. Stock will be restored automatically.
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                    Refunded so far: <span className="font-semibold">{saleDetail.refund_summary.units_refunded} qty</span>
-                  </div>
+              {/* Purchased Items Table & Return Processor */}
+              <Card className="p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Purchased Items ({saleDetail.items.length})
+                  </h4>
+                  <span className="text-[11px] text-slate-400">Specify return qty to process refund</span>
                 </div>
 
-                {saleDetail.items.length === 0 ? (
-                  <p className="mt-4 text-sm text-slate-500">
-                    No refundable line items left for this sale.
-                  </p>
-                ) : (
-                  <div className="mt-4 overflow-x-auto">
-                    <table className="min-w-full text-sm">
-                      <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                        <tr>
-                          <th className="px-3 py-2 text-left">Product</th>
-                          <th className="px-3 py-2 text-right">Refundable Qty</th>
-                          <th className="px-3 py-2 text-right">Refund Qty</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {saleDetail.items.map((item) => (
-                          <tr key={`refund-${item.id}`} className="border-t border-slate-100">
-                            <td className="px-3 py-2 text-slate-700">{item.product_name}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{item.quantity}</td>
-                            <td className="px-3 py-2 text-right">
-                              <input
-                                type="number"
-                                min={0}
-                                max={item.quantity}
-                                step={1}
-                                value={refundQuantities[item.id] ?? ""}
-                                onChange={(event) => {
-                                  const raw = event.target.value;
-                                  if (!raw) {
-                                    setRefundQuantities((prev) => {
-                                      const next = { ...prev };
-                                      delete next[item.id];
-                                      return next;
-                                    });
-                                    return;
-                                  }
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-xs">
+                    <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
+                      <tr>
+                        <th className="p-2 text-left">Item</th>
+                        <th className="p-2 text-right">Sold</th>
+                        <th className="p-2 text-right">Unit Price</th>
+                        <th className="p-2 text-right">Return Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {saleDetail.items.map((item) => {
+                        const alreadyRefunded = refundedQuantityByItemId[item.id] ?? 0;
+                        const availableToRefund = Math.max(item.quantity - alreadyRefunded, 0);
 
-                                  const parsed = Number(raw);
-                                  const safe = Number.isFinite(parsed)
-                                    ? Math.min(Math.max(Math.floor(parsed), 0), item.quantity)
-                                    : 0;
-
-                                  setRefundQuantities((prev) => ({
-                                    ...prev,
-                                    [item.id]: String(safe),
-                                  }));
-                                }}
-                                className="h-9 w-24 rounded-md border border-slate-300 px-2 text-right text-sm"
-                                placeholder="0"
-                              />
+                        return (
+                          <tr key={item.id}>
+                            <td className="p-2">
+                              <p className="font-medium text-slate-900">{item.product_name}</p>
+                              {alreadyRefunded > 0 ? (
+                                <p className="text-[10px] text-rose-600 font-medium">
+                                  {alreadyRefunded} units already refunded
+                                </p>
+                              ) : null}
+                            </td>
+                            <td className="p-2 text-right font-mono tabular-nums text-slate-600">
+                              {item.quantity}
+                            </td>
+                            <td className="p-2 text-right tabular-nums text-slate-600">
+                              {formatTaka(item.sell_price)}
+                            </td>
+                            <td className="p-2 text-right">
+                              {availableToRefund <= 0 ? (
+                                <Badge variant="danger" size="sm">
+                                  Returned
+                                </Badge>
+                              ) : (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={availableToRefund}
+                                  step="1"
+                                  placeholder="0"
+                                  value={refundQuantities[item.id] ?? ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setRefundQuantities((prev) => ({
+                                      ...prev,
+                                      [item.id]: val,
+                                    }));
+                                  }}
+                                  className="h-7 w-16 rounded border border-slate-300 px-1 text-center text-xs font-bold text-rose-600 focus:border-slate-900 focus:outline-none"
+                                />
+                              )}
                             </td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  <Input
-                    label="Refund Note"
-                    value={refundNote}
-                    onChange={(event) => setRefundNote(event.target.value)}
-                    placeholder="Reason for refund"
-                  />
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
-                    <p>
-                      Selected lines: <span className="font-semibold">{selectedRefundItems.length}</span>
-                    </p>
-                    <p className="mt-1">
-                      Selected qty: <span className="font-semibold tabular-nums">
-                        {selectedRefundItems.reduce((sum, item) => sum + item.quantity, 0)}
+                {selectedRefundItems.length > 0 ? (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-rose-900">
+                      <span className="font-semibold">
+                        Refund {selectedRefundItems.reduce((s, i) => s + i.quantity, 0)} units & restore inventory
                       </span>
-                    </p>
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder="Reason for return / refund note..."
+                      value={refundNote}
+                      onChange={(e) => setRefundNote(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-rose-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    />
+
+                    <Button
+                      onClick={() => refundMutation.mutate()}
+                      disabled={refundMutation.isPending}
+                      isLoading={refundMutation.isPending}
+                      size="sm"
+                      className="w-full bg-rose-600 hover:bg-rose-700 text-white font-semibold shadow-xs"
+                    >
+                      Process Stock Return & Refund
+                    </Button>
                   </div>
-                </div>
-
-                <div className="mt-4 flex justify-end">
-                  <Button
-                    onClick={() => refundMutation.mutate()}
-                    disabled={refundMutation.isPending || selectedRefundItems.length === 0}
-                  >
-                    {refundMutation.isPending ? "Processing Refund..." : "Process Refund"}
-                  </Button>
-                </div>
+                ) : null}
               </Card>
 
-              <Card className="overflow-hidden">
-                <div className="border-b border-slate-200 px-4 py-3">
-                  <h4 className="text-sm font-semibold text-slate-900">Item Breakdown</h4>
-                </div>
+              {/* Refund & Return Event Records */}
+              {saleDetail.refunds && saleDetail.refunds.length > 0 ? (
+                <Card className="p-4 space-y-3.5 border-rose-200/80 bg-rose-50/20">
+                  <div className="flex items-center justify-between border-b border-rose-100 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
+                        <RotateCcw size={14} />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-rose-950">
+                          Refund & Return History
+                        </h4>
+                        <p className="text-[10px] text-slate-500">
+                          {saleDetail.refunds.length} return event{saleDetail.refunds.length > 1 ? "s" : ""} recorded
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Total Refunded</p>
+                      <p className="text-xs font-extrabold text-rose-600 tabular-nums">
+                        -{formatTaka(saleDetail.refund_summary.amount_refunded || saleDetail.refunds.reduce((s, r) => s + Number(r.refund_amount), 0))}
+                      </p>
+                    </div>
+                  </div>
 
-                <div className="overflow-x-auto">
-                  <table className="min-w-full text-sm">
-                    <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                      <tr>
-                        <th className="px-3 py-2 text-left">Product</th>
-                        <th className="px-3 py-2 text-right">Qty</th>
-                        <th className="px-3 py-2 text-right">Unit Price</th>
-                        <th className="px-3 py-2 text-right">Line Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {saleDetail.items.length === 0 ? (
-                        <tr>
-                          <td className="px-3 py-6 text-center text-slate-500" colSpan={4}>
-                            No line items found
-                          </td>
-                        </tr>
-                      ) : (
-                        saleDetail.items.map((item) => (
-                          <tr key={item.id} className="border-t border-slate-100">
-                            <td className="px-3 py-2 text-slate-700">{item.product_name}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{item.quantity}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">{formatTaka(item.sell_price)}</td>
-                            <td className="px-3 py-2 text-right tabular-nums font-medium text-slate-900">
-                              {formatTaka(item.total)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
+                  <div className="space-y-3">
+                    {saleDetail.refunds.map((refund, idx) => (
+                      <div
+                        key={refund.id || idx}
+                        className="rounded-xl border border-rose-200/70 bg-white p-3.5 space-y-2.5 text-xs shadow-xs"
+                      >
+                        {/* Refund Header */}
+                        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2">
+                          <div className="flex items-center gap-2 text-slate-600 text-[11px]">
+                            <span className="font-mono font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded">
+                              Return #{refund.id ? refund.id.slice(0, 8) : idx + 1}
+                            </span>
+                            <span>&bull;</span>
+                            <span className="text-slate-500">{formatDateTime(refund.created_at)}</span>
+                            <span>&bull;</span>
+                            <span className="text-slate-600">By {refund.created_by_name || "Staff"}</span>
+                          </div>
+                          <Badge variant="rose" size="sm" className="font-mono font-bold">
+                            -{formatTaka(refund.refund_amount)}
+                          </Badge>
+                        </div>
 
-              <Card className="overflow-hidden">
-                <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                  <h4 className="text-sm font-semibold text-slate-900">Due Payment Timeline</h4>
-                  <p className="text-xs text-slate-500">
-                    Collected: <span className="font-semibold text-emerald-700">{formatTaka(saleDetail.payment_summary.total_due_paid)}</span>
-                  </p>
-                </div>
+                        {/* Refund Reason / Note */}
+                        <div className="rounded-lg bg-slate-50 border border-slate-200/70 px-3 py-2 text-xs">
+                          <span className="font-semibold text-slate-700">Reason / Note: </span>
+                          <span className={refund.refund_note ? "text-slate-900 font-medium" : "italic text-slate-400"}>
+                            {refund.refund_note || "General stock return / No note provided"}
+                          </span>
+                        </div>
 
-                <div className="overflow-x-auto">
-                  <table className="min-w-full text-sm">
-                    <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                      <tr>
-                        <th className="px-3 py-2 text-right">Amount</th>
-                        <th className="px-3 py-2 text-left">Collected By</th>
-                        <th className="px-3 py-2 text-left">Note</th>
-                        <th className="px-3 py-2 text-left">Date</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {saleDetail.due_payments.length === 0 ? (
-                        <tr>
-                          <td className="px-3 py-6 text-center text-slate-500" colSpan={4}>
-                            No due payments for this sale yet
-                          </td>
-                        </tr>
-                      ) : (
-                        saleDetail.due_payments.map((payment) => (
-                          <tr key={payment.id} className="border-t border-slate-100">
-                            <td className="px-3 py-2 text-right tabular-nums text-emerald-700">
-                              {formatTaka(payment.amount)}
-                            </td>
-                            <td className="px-3 py-2 text-slate-700">{payment.created_by_name || "System"}</td>
-                            <td className="px-3 py-2 text-xs text-slate-600">{payment.note || "-"}</td>
-                            <td className="px-3 py-2 text-xs text-slate-500">
-                              {formatDateTime(payment.created_at)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
+                        {/* Returned Items */}
+                        {refund.items && refund.items.length > 0 ? (
+                          <div className="space-y-1.5 pt-1">
+                            <p className="text-[10px] uppercase font-bold text-slate-400">
+                              Returned Items & Inventory Restock:
+                            </p>
+                            <div className="divide-y divide-slate-100 rounded-lg border border-slate-200/60 overflow-hidden">
+                              {refund.items.map((rItem, rIdx) => (
+                                <div
+                                  key={rItem.id || rIdx}
+                                  className="flex items-center justify-between bg-slate-50/40 px-3 py-2 text-xs"
+                                >
+                                  <div className="min-w-0 flex-1 pr-2">
+                                    <p className="font-medium text-slate-900 truncate">{rItem.product_name}</p>
+                                    <p className="text-[10px] text-rose-600 font-medium">
+                                      Qty Restocked: {rItem.quantity} unit{rItem.quantity > 1 ? "s" : ""}
+                                    </p>
+                                  </div>
+                                  <span className="font-semibold text-slate-900 tabular-nums shrink-0">
+                                    -{formatTaka(rItem.refund_total || rItem.gross_total)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              ) : null}
 
-              <Card className="overflow-hidden">
-                <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                  <h4 className="text-sm font-semibold text-slate-900">Refund Timeline</h4>
-                  <p className="text-xs text-slate-500">
-                    Refunds: <span className="font-semibold">{saleDetail.refund_summary.refund_count}</span>
-                  </p>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="min-w-full text-sm">
-                    <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                      <tr>
-                        <th className="px-3 py-2 text-left">Refund ID</th>
-                        <th className="px-3 py-2 text-left">Items</th>
-                        <th className="px-3 py-2 text-left">Processed By</th>
-                        <th className="px-3 py-2 text-left">Note</th>
-                        <th className="px-3 py-2 text-left">Date</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {saleDetail.refunds.length === 0 ? (
-                        <tr>
-                          <td className="px-3 py-6 text-center text-slate-500" colSpan={5}>
-                            No refunds for this sale yet
-                          </td>
-                        </tr>
-                      ) : (
-                        saleDetail.refunds.map((refund) => (
-                          <tr key={refund.id} className="border-t border-slate-100">
-                            <td className="px-3 py-2 text-xs font-medium text-slate-700">{refund.id.slice(0, 8)}</td>
-                            <td className="px-3 py-2 text-xs text-slate-600">
-                              {refund.items.map((item) => `${item.product_name} (${item.quantity})`).join(", ") || "-"}
-                            </td>
-                            <td className="px-3 py-2 text-slate-700">{refund.created_by_name || "System"}</td>
-                            <td className="px-3 py-2 text-xs text-slate-600">{refund.refund_note || "-"}</td>
-                            <td className="px-3 py-2 text-xs text-slate-500">
-                              {formatDateTime(refund.created_at)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
+              {/* Payment Timeline / Due Receipts */}
+              {saleDetail.due_payments.length > 0 ? (
+                <Card className="p-4 space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Due Payment Timeline
+                  </h4>
+                  <div className="divide-y divide-slate-100 text-xs">
+                    {saleDetail.due_payments.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between py-2">
+                        <div>
+                          <span className="font-bold text-emerald-600">+{formatTaka(p.amount)}</span>
+                          <span className="text-slate-400 ml-2">by {p.created_by_name || "Staff"}</span>
+                        </div>
+                        <span className="text-[11px] text-slate-400">
+                          {formatDateTime(p.created_at)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              ) : null}
             </>
-          ) : null}
-
-          {activeSale && !saleDetail ? (
-            <Card className="p-4 text-sm text-slate-600">Loading detail for sale #{activeSale.id}...</Card>
-          ) : null}
+          )}
         </section>
       </div>
     </div>

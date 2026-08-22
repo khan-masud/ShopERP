@@ -27,6 +27,7 @@ const refundSchema = z.object({
     .min(1, "Select at least one item to refund")
     .max(100, "Too many items selected for refund"),
   note: z.string().max(255).optional().nullable(),
+  refund_note: z.string().max(255).optional().nullable(),
 });
 
 interface SaleRow extends RowDataPacket {
@@ -300,7 +301,7 @@ export async function POST(
           refundId,
           sale.id,
           customer?.id ?? null,
-          cleanText(payload.note),
+          cleanText(payload.refund_note ?? payload.note),
           grossRefund,
           refundAmount,
           user.id,

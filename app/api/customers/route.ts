@@ -1,9 +1,26 @@
+import { randomUUID } from "crypto";
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
+import { z } from "zod";
+import { logAudit } from "@/lib/server/audit";
+import { dbQuery } from "@/lib/server/db";
+import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
 import { requireUserFromRequest } from "@/lib/server/require-user";
-import { dbQuery } from "@/lib/server/db";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+
+const createCustomerSchema = z.object({
+  phone: z.string().min(8, "Phone number must be at least 8 digits").max(40),
+  name: z.string().max(191).nullable().optional(),
+  address: z.string().max(255).nullable().optional(),
+  note: z.string().max(2000).nullable().optional(),
+  type: z.enum(["VIP", "Regular", "Wholesale"]).optional(),
+});
+
+function cleanText(value?: string | null) {
+  const text = value?.trim();
+  return text ? text : null;
+}
 
 interface CustomerRow extends RowDataPacket {
   id: string;
@@ -171,3 +188,75 @@ export async function GET(request: NextRequest) {
     return handleApiError(error);
   }
 }
+
+export async function POST(request: NextRequest) {
+  try {
+    const user = await requireUserFromRequest(request);
+    await assertPermission(user, "customers", "add");
+
+    const body = await request.json().catch(() => {
+      throw new ApiError(400, "Invalid JSON body");
+    });
+
+    const parsed = createCustomerSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid customer data");
+    }
+
+    const { phone, name, address, note, type = "Regular" } = parsed.data;
+    const cleanPhone = phone.trim();
+    const cleanCustomerName = cleanText(name);
+    const cleanCustomerAddress = cleanText(address);
+    const cleanCustomerNote = cleanText(note);
+
+    const existingRows = await dbQuery<CustomerRow[]>(
+      `SELECT id FROM customers WHERE phone = ? LIMIT 1`,
+      [cleanPhone],
+    );
+
+    if (existingRows.length > 0) {
+      throw new ApiError(409, `A customer with phone number "${cleanPhone}" already exists`);
+    }
+
+    const customerId = randomUUID();
+
+    await dbQuery(
+      `INSERT INTO customers (
+        id, name, phone, address, note, type, due, loyalty_points, is_active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 0.00, 0, 1, NOW(), NOW())`,
+      [
+        customerId,
+        cleanCustomerName,
+        cleanPhone,
+        cleanCustomerAddress,
+        cleanCustomerNote,
+        type,
+      ],
+    );
+
+    await logAudit(
+      {
+        action: "CREATE",
+        tableName: "customers",
+        recordId: customerId,
+        userId: user.id,
+        userEmail: user.email,
+        detail: `Created customer ${cleanPhone} (${cleanCustomerName || "Walk-in"})`,
+      },
+      request,
+    );
+
+    const createdCustomerRows = await dbQuery<CustomerRow[]>(
+      `SELECT id, name, phone, address, note, type, due, loyalty_points, is_active, created_at, updated_at
+       FROM customers
+       WHERE id = ?
+       LIMIT 1`,
+      [customerId],
+    );
+
+    return jsonOk({ customer: createdCustomerRows[0] }, 201);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
