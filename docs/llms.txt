@@ -6,25 +6,24 @@ Version 1.0.0. Author: Abdullah Al Masud. The interface is in English. Requires 
 
 ## Features
 
-- Today's sales: Pick products by name or SKU, take full, partial or no payment, and print a receipt. Each sale gets an invoice number you can look up later.
+- Today's sales: Scan a barcode or pick products by name, take cash, bKash, Nagad, card or a mix of them, and print a receipt. Each sale gets an invoice number you can look up later.
 - Baki: Unpaid amounts are saved against the customer's phone number. When they pay, apply the money to one sale or to the oldest dues first.
 - Stock coming in and going out: Each sale reduces stock. Restocks and corrections are saved with a note, and products at or below their minimum are marked.
 - Returned goods: Refund some or all of a sale. The items go back into stock and the customer's due is adjusted.
 - Rent, bills and salaries: Log expenses by category and date, then see them beside sales.
-- Month-end totals: Get selling, due, stock, expense, customer and profit reports for any dates, and save them as Excel or PDF files.
+- Month-end totals: Get selling, due, stock, expense, customer, profit and payment reports for any dates, and save them as Excel or PDF files.
 - Who did what: Give each staff member a login, choose what staff can see and change, and check the audit log.
 
 ## Not supported in version 1.0.0
 
 - More than one branch or warehouse
-- VAT or tax
-- Direct bKash, Nagad or card payments
+- Supplier accounts or purchase orders
+- A direct connection to bKash, Nagad or card machines (you type in the amount)
 - Work offline without a connection to its server
-- Sales without a customer phone number
+- Sales on due without a customer phone number
 - Fractional quantities such as 0.5 kg
 - A Bangla interface (the screens are in English)
-- Take sale discounts off the gross profit figure
-- Save data when opened from an address other than localhost
+- Spending loyalty points
 
 ## Questions
 
@@ -38,7 +37,7 @@ It covers the same job. Each due is linked to the customer's phone number and to
 
 ### Does it work with a barcode scanner?
 
-Only partly. A scanner that types like a keyboard can fill the search box and find a product whose SKU matches the barcode. You still click the product to add it to the cart.
+Yes, with a scanner that types like a keyboard and presses Enter, which most USB scanners do. Save the barcode number as the product's SKU, and each scan adds the product to the cart. ShopERP can also print barcode labels.
 
 ### Does it need the internet?
 

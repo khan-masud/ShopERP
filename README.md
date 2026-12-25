@@ -18,6 +18,8 @@
 - [What it does](#what-it-does)
 - [Screenshots](#screenshots)
 - [Install](#install)
+- [Settings file](#settings-file)
+- [Update](#update)
 - [Current limits](#current-limits)
 - [FAQ](#faq)
 - [Tech stack](#tech-stack)
@@ -32,17 +34,19 @@
 
 | Module | What you can do |
 | :--- | :--- |
-| Point of sale | Search by product name or SKU, filter by category, give a discount, take full, partial or no payment, print a receipt |
+| Point of sale | Scan a barcode or search by name, sell with or without a customer phone number, give a discount, hold a sale and return to it, print a receipt |
+| Payments | Take full, partial or no payment, split a bill between cash, bKash, Nagad, Rocket, card and bank, and see the total for each method |
+| VAT | Set a VAT rate that is included in prices or added to the bill, and optionally round bills to a whole taka |
 | Customer dues (baki) | Record unpaid amounts against a phone number, collect payments later, apply them to one sale or to the oldest dues first |
 | Stock | Reduce stock automatically on each sale, restock or adjust with a note, see every movement with before and after quantities |
-| Products | Store buy price, sell price, SKU, unit, supplier, minimum stock and expiry date, and list items that expire within 30 days |
+| Products | Store buy price, sell price, SKU, unit, supplier, minimum stock and expiry date, use your own categories, print barcode labels, and list items that expire within 30 days |
 | Sales history | Find any invoice, collect its due, refund some or all items and return them to stock |
 | Expenses | Log rent, electricity, salary, purchase, transport and other costs |
-| Reports | Selling, due, stock, expense, customer and profit reports by date range, exported to Excel (.xlsx) or PDF |
+| Reports | Selling, due, stock, expense, customer, profit and payment reports by date range, printed or exported to Excel (.xlsx) or PDF |
 | Analytics | Daily and monthly charts for sales, profit, dues and expenses, plus product rankings |
-| Staff | Create staff logins, set view, add, edit and delete permission for each module, compare sales by staff member |
+| Staff | Create staff logins, set view, add, edit and delete permission for each module, limit staff discounts, compare sales by staff member |
 | Audit log | See who changed what, when and from which IP address |
-| Backup | Download an encrypted copy of the database or keep snapshots on the server |
+| Backup | Download an encrypted copy of the database, keep snapshots on the server, or run backups on a schedule |
 
 ## Screenshots
 
@@ -74,7 +78,6 @@ You need **Node.js 20.9 or newer** and **MySQL 8.0**.
 
    ```env
    APP_URL=http://localhost:3000
-   NEXT_PUBLIC_BASE_URL=http://localhost:3000
 
    DB_HOST=localhost
    DB_PORT=3306
@@ -86,13 +89,16 @@ You need **Node.js 20.9 or newer** and **MySQL 8.0**.
    JWT_ACCESS_SECRET=
    JWT_REFRESH_SECRET=
 
+   # A third one, used to encrypt backups. Keep a copy outside this computer
+   BACKUP_ENCRYPTION_KEY=
+
    # The first admin account
    SEED_ADMIN_NAME=Shop Owner
    SEED_ADMIN_EMAIL=you@example.com
    SEED_ADMIN_PASSWORD=choose_a_long_password
    ```
 
-   Run this twice to generate the two secrets:
+   Run this three times to generate the three secrets:
 
    ```bash
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -117,23 +123,75 @@ You need **Node.js 20.9 or newer** and **MySQL 8.0**.
    npm run dev
    ```
 
-For a production build, run `npm run build` and then `npm start`. The database must be running during the build.
+For daily use in a shop, run the production build:
 
-`npm run db:apply` resets staff permissions to their defaults, so check the permissions page if you run it again on an existing shop.
+```bash
+npm run build
+```
+
+```bash
+npm start
+```
+
+### Install with Docker
+
+Copy `.env.example` to `.env`, set `DB_PASSWORD`, the three secrets and the `SEED_ADMIN_` values, and then run:
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+docker compose run --rm migrate npm run db:seed
+```
+
+## Settings file
+
+`.env.example` lists every setting. These matter most:
+
+| Setting | When you need it |
+| :--- | :--- |
+| `APP_URL` | The address people type to open the app, for example `https://shop.example.com` or `http://192.168.0.10:3000`. With an `http://` address, sign-in works over your shop network without HTTPS. |
+| `ALLOWED_ORIGINS` | More addresses for the same app, separated by commas |
+| `BACKUP_ENCRYPTION_KEY` | Always. It encrypts backups, so changing the sign-in secrets does not lock you out of them |
+| `STORAGE_DIR` | To keep snapshots and uploaded pictures in another folder. The default is `storage` in the project folder |
+| `TRUSTED_PROXY_HOPS` | When more than one reverse proxy stands in front of the app |
+| `DB_SSL` | `true` when MySQL is on another computer and offers TLS with a trusted certificate |
+| `DB_ALLOW_PUBLIC_KEY_RETRIEVAL` | `true` when MySQL is on another computer in a private network without TLS |
+
+Use HTTPS when the app can be reached from the internet.
+
+## Update
+
+Download a backup first. Stop the app, get the new code, and then run:
+
+```bash
+npm install
+```
+
+```bash
+npm run db:apply
+```
+
+```bash
+npm run build
+```
+
+`npm run db:apply` brings a database of any earlier version up to date and keeps your data, settings and staff permissions. It is safe to run again. Start the app when it has finished.
 
 ## Current limits
 
 Version 1.0.0 does not include the following. Check this list before you choose ShopERP for your shop.
 
 - One shop only. There is no multi-branch or multi-warehouse support.
-- No VAT or tax calculation.
-- No bKash, Nagad or card integration. You type in the amount received.
+- No direct connection to bKash, Nagad or card machines. You choose the method and type in the amount and transaction number.
 - No offline mode. The browser must be able to reach the server, though the server can be a computer inside your shop.
-- Every sale needs a customer phone number.
+- A sale on due needs a customer phone number. A sale paid in full does not.
+- No supplier accounts or purchase orders. The supplier is a name on the product.
 - Whole-number quantities only, so loose goods sold as 0.5 kg need a workaround such as selling in grams.
-- The interface is in English.
-- Gross profit is calculated before sale discounts are taken off.
-- Saving data currently works only when you open the app at `localhost`. Other addresses are rejected by the request origin check.
+- Loyalty points are collected but cannot be spent yet.
+- One admin account. Everyone else signs in as staff.
+- The interface is in English. Product and customer names can be in Bangla, and a report with Bangla text is saved as PDF through the browser's print window.
 
 ## FAQ
 
@@ -147,7 +205,7 @@ It covers the same job. Each due is stored against the customer's phone number, 
 
 ### Does ShopERP work with a barcode scanner?
 
-Only partly. A scanner that types like a keyboard can fill the search box, so it finds a product whose SKU matches the barcode. You still click the product to add it to the cart.
+Yes, with a scanner that types like a keyboard and presses Enter, which most USB scanners do. Save the barcode number as the product's SKU, and each scan adds the product to the cart. You can also print Code 128 labels from the products page.
 
 ### Can it print receipts?
 
@@ -159,7 +217,7 @@ Not for daily use if the server and MySQL run on a computer in your shop. You ne
 
 ### Which kinds of shop does it suit?
 
-Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack. The built-in product categories are Food, Beverages, Cleaning, Personal Care, Snacks, Household and Other.
+Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack. You can type your own product categories.
 
 ## Tech stack
 
@@ -171,26 +229,38 @@ Grocery, super shop, stationery, cosmetics and similar shops that sell by piece 
 | Client data | TanStack Query 5, React Hook Form |
 | Validation | Zod 4 |
 | Sign-in | JSON Web Tokens in HTTP-only cookies, passwords hashed with bcrypt |
-| Charts and export | Recharts, SheetJS (`xlsx`), jsPDF |
+| Charts and export | Recharts, `write-excel-file`, jsPDF |
 
 ## Security
 
 - Sign-in tokens are kept in `httpOnly`, `SameSite=Strict` cookies and marked `Secure` in production.
 - The API checks the signed-in user on every request, and the relevant module permission or admin role where one applies.
 - Sales, refunds and due payments run inside database transactions.
-- A session lasts 30 minutes by default. Change it with `ACCESS_TOKEN_TTL`.
+- A sign-in is renewed while the app is in use and ends after 7 days without use. Signing out, changing a password or removing a staff member ends it at once.
+- Repeated wrong passwords are limited per account and per address.
+- Only an admin can download, restore or delete backups.
 
 Found a security problem? Please contact the author privately instead of opening a public issue.
 
 ## Backup and restore
 
-Backups contain every table and are encrypted with AES-256-GCM. Without a password of your own, the key comes from your two JWT secrets, so **keep a copy of those secrets**: a backup cannot be opened after they change.
+Backups contain every table and are encrypted with AES-256-GCM. The key is `BACKUP_ENCRYPTION_KEY`, or your two JWT secrets when it is not set. **Keep a copy of it outside the shop's computer**, because a backup cannot be opened without it. You can also give a download its own password, and then it opens on any server.
 
-Restoring replaces the current data. Try a restore on a separate database first, and download a fresh backup before you restore on your live shop.
+Uploaded logos are not part of a backup. Copy the `storage` folder as well to keep them.
+
+Restoring replaces the current data and signs everyone out. The current data is saved to a snapshot first, and nothing changes if the restore fails.
+
+To back up on a schedule, run this from cron or Task Scheduler. It saves a snapshot and keeps the newest 14, or the number in `BACKUP_KEEP`:
+
+```bash
+npm run db:backup
+```
+
+A snapshot on the same computer does not help when its disk fails, so copy the files to another place too.
 
 ## API endpoints
 
-All endpoints return JSON and, apart from login and token refresh, need a signed-in user.
+All endpoints return JSON and, apart from sign-in, token refresh and the health check, need a signed-in user.
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
@@ -202,6 +272,7 @@ All endpoints return JSON and, apart from login and token refresh, need a signed
 | `POST` | `/api/customers/phone/[phone]/due-payment` | Collect a customer's due |
 | `POST` | `/api/stock` | Restock or adjust a product |
 | `GET` | `/api/reports/range` | Totals and trends for a date range |
+| `GET` | `/api/health` | Shows whether the app can reach its database, for monitoring |
 
 ## Project structure
 
@@ -210,11 +281,11 @@ app/(auth)/login     Sign-in page
 app/(dashboard)/     POS, products, stock, customers, sales, reports and admin pages
 app/api/             API routes
 components/          Shared interface components
-database/migrations/ MySQL schema (17 tables)
+database/migrations/ MySQL schema
 docs/                Project page and screenshots
 lib/server/          Database, sign-in, permissions and backup code
-scripts/             Schema, admin and demo product scripts
-tests/smoke/         API smoke tests
+scripts/             Schema, admin, demo product and backup scripts
+tests/               Unit, integration and smoke tests
 ```
 
 ## Contributing
@@ -222,12 +293,26 @@ tests/smoke/         API smoke tests
 Bug reports and pull requests are welcome in English or Bangla. Before you open a pull request, run:
 
 ```bash
-npx tsc --noEmit
+npm run lint
 ```
 
 ```bash
-npm run lint
+npm run typecheck
 ```
+
+```bash
+npm test
+```
+
+```bash
+npm run build
+```
+
+```bash
+npm run test:integration
+```
+
+The integration tests need MySQL and delete everything in the database they use. Create an empty one named `shoperp_test`, or set `TEST_DB_NAME` to another name that ends in `_test`.
 
 ## License and author
 
