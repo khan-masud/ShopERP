@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Boxes, ClipboardList, FileClock, ShoppingCart } from "lucide-react";
 
@@ -14,7 +14,7 @@ type ShortcutConfig = {
   icon: typeof ShoppingCart;
 };
 
-const shortcuts: ShortcutConfig[] = [
+const allShortcuts: ShortcutConfig[] = [
   {
     id: "new-sale",
     label: "Point of Sale",
@@ -53,8 +53,9 @@ const shortcuts: ShortcutConfig[] = [
   },
 ];
 
-export function DashboardShortcuts() {
+export function DashboardShortcuts({ allowed }: { allowed: Record<string, boolean> }) {
   const router = useRouter();
+  const shortcuts = useMemo(() => allShortcuts.filter((item) => allowed[item.href]), [allowed]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -90,7 +91,7 @@ export function DashboardShortcuts() {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [router]);
+  }, [router, shortcuts]);
 
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -104,7 +105,7 @@ export function DashboardShortcuts() {
             className="group flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-3.5 text-left shadow-2xs transition-all hover:border-slate-300 hover:shadow-xs cursor-pointer"
           >
             <div className="flex items-center justify-between">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 group-hover:bg-slate-900 group-hover:text-white transition-colors">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 group-hover:bg-primary group-hover:text-white transition-colors">
                 <Icon size={14} />
               </div>
               <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-mono text-slate-500">

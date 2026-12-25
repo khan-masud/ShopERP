@@ -1,51 +1,12 @@
-import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
-import { z } from "zod";
 import { logAudit } from "@/lib/server/audit";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
+import { productFieldsSchema, type ProductRow, withoutCost } from "@/lib/server/products";
+import { readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
-
-const categories = [
-  "Food",
-  "Beverages",
-  "Cleaning",
-  "Personal Care",
-  "Snacks",
-  "Household",
-  "Other",
-] as const;
-
-const updateProductSchema = z.object({
-  name: z.string().min(2).max(191),
-  category: z.enum(categories),
-  sku: z.string().max(100).optional(),
-  unit: z.string().max(30),
-  buy_price: z.number().nonnegative(),
-  sell_price: z.number().positive(),
-  min_stock: z.number().int().nonnegative(),
-  supplier: z.string().max(191).optional().nullable(),
-  expiry_date: z.string().optional().nullable(),
-});
-
-interface ProductRow extends RowDataPacket {
-  id: string;
-  name: string;
-  category: (typeof categories)[number];
-  sku: string;
-  unit: string;
-  buy_price: string;
-  sell_price: string;
-  stock: number;
-  min_stock: number;
-  supplier: string | null;
-  expiry_date: string | null;
-  is_active: number;
-  created_at: Date;
-  updated_at: Date;
-}
 
 function parseProductId(value: string) {
   const productId = decodeURIComponent(value).trim();
@@ -68,16 +29,7 @@ export async function PATCH(
     const resolvedParams = await params;
     const productId = parseProductId(resolvedParams.productId);
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = updateProductSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid product payload");
-    }
-
-    const payload = parsed.data;
+    const payload = await readJson(request, productFieldsSchema);
 
     const updatedProduct = await withTransaction(async (conn) => {
       const [rows] = await conn.query<ProductRow[]>(
@@ -165,7 +117,7 @@ export async function PATCH(
           action: "Product Updated",
           tableName: "products",
           recordId: productId,
-          detail: `Product ${existing.name} (${existing.sku}) updated to ${payload.name.trim()} (${targetSku})`,
+          detail: `Product ${existing.name} (${existing.sku}) updated to ${payload.name} (${targetSku}); buy ${existing.buy_price} -> ${payload.buy_price}, sell ${existing.sell_price} -> ${payload.sell_price}`,
           userId: user.id,
           userEmail: user.email,
         },
@@ -249,7 +201,7 @@ export async function DELETE(
       return existing;
     });
 
-    return jsonOk({ product: deletedProduct });
+    return jsonOk({ product: withoutCost(deletedProduct) });
   } catch (error) {
     return handleApiError(error);
   }

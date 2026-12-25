@@ -7,6 +7,7 @@ import { logAudit } from "@/lib/server/audit";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, parsePositiveInt } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
 
@@ -29,26 +30,11 @@ interface CountRow extends RowDataPacket {
 }
 
 const createStaffUserSchema = z.object({
-  name: z.string().min(2).max(120),
-  email: z.string().email().max(191),
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(191),
   phone: z.string().max(30).optional().nullable(),
   password: z.string().min(8).max(100),
 });
-
-function parsePositiveInt(value: string | null, fallback: number, max: number) {
-  const parsed = Number(value ?? fallback);
-
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-
-  return Math.min(Math.max(Math.floor(parsed), 1), max);
-}
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
 
 function serializeUser(row: StaffUserRow) {
   return {
@@ -80,7 +66,7 @@ export async function GET(request: NextRequest) {
     );
     const offset = (page - 1) * pageSize;
 
-    const conditions: string[] = ["u.role = 'staff'"];
+    const conditions: string[] = ["u.role = 'staff'", "u.deleted_at IS NULL"];
     const values: QueryParam[] = [];
 
     if (!includeInactive) {

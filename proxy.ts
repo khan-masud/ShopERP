@@ -1,93 +1,97 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { verifyAccessToken } from "@/lib/server/auth";
+import { safeNextPath } from "@/lib/safe-next-path";
+import { clearAuthCookies, verifyAccessToken } from "@/lib/server/auth";
 import { ACCESS_COOKIE_NAME } from "@/lib/server/constants";
+import { isProduction } from "@/lib/server/env";
+import { hasValidSameOrigin } from "@/lib/server/same-origin";
 
-const protectedPagePrefixes = [
-  "/dashboard",
-  "/products",
-  "/stock",
-  "/pos",
-  "/customers",
-  "/sales",
-  "/reports",
-  "/analytics",
-  "/expenses",
-  "/audit",
-  "/staff-summary",
-  "/users",
-  "/permissions",
-];
+/** Everything else needs a signed-in user, so a new page is protected from the start. */
+const publicPages = new Set(["/", "/login", "/manifest.webmanifest"]);
+const publicApis = new Set(["/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/health"]);
+const readMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
-const mutatingMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-
-function isProtectedPage(pathname: string) {
-  return protectedPagePrefixes.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-  );
+function contentSecurityPolicy(nonce: string) {
+  return [
+    "default-src 'self'",
+    // Next.js puts the nonce on its own scripts. Development tools need eval.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isProduction ? "" : " 'unsafe-eval'"}`,
+    // Charts and toasts set style attributes.
+    "style-src 'self' 'unsafe-inline'",
+    // The shop's logo may be on another https site.
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    `connect-src 'self'${isProduction ? "" : " ws: wss:"}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
 }
 
-function isProtectedApi(pathname: string) {
-  if (!pathname.startsWith("/api/")) {
-    return false;
+function nextWithPolicy(request: NextRequest) {
+  const policy = contentSecurityPolicy(btoa(crypto.randomUUID()));
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", policy);
+
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("Content-Security-Policy", policy);
+  return response;
+}
+
+function addTransportSecurity(request: NextRequest, response: NextResponse) {
+  const protocol = request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol;
+  if (isProduction && protocol.startsWith("https")) {
+    response.headers.set("Strict-Transport-Security", "max-age=31536000");
   }
 
-  return ![
-    "/api/auth/login",
-    "/api/auth/refresh",
-  ].some((publicPath) => pathname === publicPath || pathname.startsWith(`${publicPath}/`));
+  return response;
 }
 
-function isMutatingRequest(request: NextRequest) {
-  return mutatingMethods.has(request.method.toUpperCase());
-}
-
-function hasValidSameOrigin(request: NextRequest) {
-  const requestOrigin = request.nextUrl.origin;
-  const origin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-
-  if (origin) {
-    return origin === requestOrigin;
-  }
-
-  if (referer) {
-    try {
-      return new URL(referer).origin === requestOrigin;
-    } catch {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-export function proxy(request: NextRequest) {
-  const pathname = request.nextUrl.pathname;
+function handle(request: NextRequest) {
+  const { pathname, search, searchParams } = request.nextUrl;
   const accessToken = request.cookies.get(ACCESS_COOKIE_NAME)?.value;
   const payload = accessToken ? verifyAccessToken(accessToken) : null;
 
-  if (isProtectedApi(pathname) && isMutatingRequest(request) && !hasValidSameOrigin(request)) {
-    return NextResponse.json({ success: false, message: "Invalid request origin" }, { status: 403 });
-  }
+  if (pathname.startsWith("/api/")) {
+    if (!readMethods.has(request.method) && !hasValidSameOrigin(request.headers)) {
+      return NextResponse.json({ success: false, message: "Invalid request origin" }, { status: 403 });
+    }
 
-  if (pathname === "/login" && payload) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
-  }
-
-  if ((isProtectedPage(pathname) || isProtectedApi(pathname)) && !payload) {
-    if (isProtectedApi(pathname)) {
+    if (!payload && !publicApis.has(pathname)) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
     }
 
+    return NextResponse.next();
+  }
+
+  if (pathname === "/login" && payload) {
+    if (!searchParams.has("ended")) {
+      return NextResponse.redirect(new URL(safeNextPath(searchParams.get("next")), request.url));
+    }
+
+    // The session was ended on the server while its token is still valid.
+    const response = nextWithPolicy(request);
+    clearAuthCookies(response);
+    return response;
+  }
+
+  if (!payload && !publicPages.has(pathname)) {
+    // The login page renews the session when it can and then returns here.
     const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("next", pathname);
+    loginUrl.searchParams.set("next", `${pathname}${search}`);
+    loginUrl.searchParams.delete("_rsc");
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  return nextWithPolicy(request);
+}
+
+export function proxy(request: NextRequest) {
+  return addTransportSecurity(request, handle(request));
 }
 
 export const config = {
-  matcher: ["/login", "/dashboard/:path*", "/products/:path*", "/stock/:path*", "/pos/:path*", "/customers/:path*", "/sales/:path*", "/reports/:path*", "/analytics/:path*", "/expenses/:path*", "/audit/:path*", "/staff-summary/:path*", "/users/:path*", "/permissions/:path*", "/api/:path*"],
+  // Restoring a backup checks its own request, because its body can be very large.
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|uploads/|api/backup/restore).*)"],
 };

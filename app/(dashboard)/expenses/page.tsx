@@ -3,8 +3,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Calendar,
-  CreditCard,
   DollarSign,
   Pencil,
   Plus,
@@ -12,7 +10,6 @@ import {
   Search,
   Tag,
   Trash2,
-  X,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { Badge } from "@/components/ui/Badge";
@@ -20,7 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { StatCard } from "@/components/ui/StatCard";
-import { formatDateTime, formatTaka } from "@/lib/utils";
+import { formatDateTime, formatTaka, getRuntimeSiteSettings, shopDateKey } from "@/lib/utils";
 
 const expenseCategories = ["Rent", "Electricity", "Salary", "Purchase", "Transport", "Other"] as const;
 type ExpenseCategory = (typeof expenseCategories)[number];
@@ -65,28 +62,17 @@ type ApiErrorPayload = {
   message?: string;
 };
 
-function formatInputDate(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function normalizeDateInput(value: string) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   if (value.length >= 10) return value.slice(0, 10);
-  return formatInputDate(new Date());
+  return shopDateKey();
 }
 
 function getCurrentMonthRange() {
-  const now = new Date();
-  const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const [year, month] = shopDateKey().split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 
-  return {
-    from: formatInputDate(firstDay),
-    to: formatInputDate(lastDay),
-  };
+  return { from: `${lastDay.slice(0, 8)}01`, to: lastDay };
 }
 
 async function fetchExpenses(filters: {
@@ -119,14 +105,14 @@ export default function ExpensesPage() {
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>("Purchase");
-  const [expenseDate, setExpenseDate] = useState(formatInputDate(new Date()));
+  const [expenseDate, setExpenseDate] = useState(shopDateKey());
   const [note, setNote] = useState("");
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [editExpenseCategory, setEditExpenseCategory] = useState<ExpenseCategory>("Purchase");
-  const [editExpenseDate, setEditExpenseDate] = useState(formatInputDate(new Date()));
+  const [editExpenseDate, setEditExpenseDate] = useState(shopDateKey());
   const [editNote, setEditNote] = useState("");
 
   const { data, isLoading, isError } = useQuery({
@@ -160,7 +146,7 @@ export default function ExpensesPage() {
       setTitle("");
       setAmount("");
       setNote("");
-      setExpenseDate(formatInputDate(new Date()));
+      setExpenseDate(shopDateKey());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["expenses-module"] }),
         queryClient.invalidateQueries({ queryKey: ["reports-overview"] }),
@@ -300,8 +286,9 @@ export default function ExpensesPage() {
 
         <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-12">
           <div className="xl:col-span-4">
-            <label className="block text-xs font-medium text-slate-700">Expense Title *</label>
+            <label htmlFor="expenses-expense-title" className="block text-xs font-medium text-slate-700">Expense Title *</label>
             <input
+              id="expenses-expense-title"
               type="text"
               placeholder="e.g. Shop monthly rent"
               value={title}
@@ -311,8 +298,9 @@ export default function ExpensesPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Amount (৳) *</label>
+            <label htmlFor="expenses-amount-currency-symbol" className="block text-xs font-medium text-slate-700">Amount ({getRuntimeSiteSettings().currency_symbol}) *</label>
             <input
+              id="expenses-amount-currency-symbol"
               type="number"
               min="0.01"
               step="0.01"
@@ -324,8 +312,9 @@ export default function ExpensesPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Category *</label>
+            <label htmlFor="expenses-category" className="block text-xs font-medium text-slate-700">Category *</label>
             <select
+              id="expenses-category"
               value={expenseCategory}
               onChange={(e) => setExpenseCategory(e.target.value as ExpenseCategory)}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
@@ -339,8 +328,9 @@ export default function ExpensesPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Expense Date *</label>
+            <label htmlFor="expenses-expense-date" className="block text-xs font-medium text-slate-700">Expense Date *</label>
             <input
+              id="expenses-expense-date"
               type="date"
               value={expenseDate}
               onChange={(e) => setExpenseDate(e.target.value)}
@@ -354,7 +344,7 @@ export default function ExpensesPage() {
               disabled={addExpenseMutation.isPending || !title || !amount}
               isLoading={addExpenseMutation.isPending}
               size="sm"
-              className="h-9 w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+              className="h-9 w-full bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
             >
               <Plus size={14} />
               Save Expense
@@ -438,7 +428,7 @@ export default function ExpensesPage() {
               ) : expenses.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    No expense records found for current filters.
+                    {isError ? "Could not load the expenses. Try again." : "No expense records found for current filters."}
                   </td>
                 </tr>
               ) : (
@@ -498,8 +488,9 @@ export default function ExpensesPage() {
       >
         <div className="p-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Expense Title *</label>
+            <label htmlFor="expenses-expense-title-2" className="block text-xs font-medium text-slate-700">Expense Title *</label>
             <input
+              id="expenses-expense-title-2"
               type="text"
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
@@ -509,8 +500,9 @@ export default function ExpensesPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Amount (৳) *</label>
+              <label htmlFor="expenses-amount-currency-symbol-2" className="block text-xs font-medium text-slate-700">Amount ({getRuntimeSiteSettings().currency_symbol}) *</label>
               <input
+                id="expenses-amount-currency-symbol-2"
                 type="number"
                 min="0.01"
                 step="0.01"
@@ -521,8 +513,9 @@ export default function ExpensesPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Category *</label>
+              <label htmlFor="expenses-category-2" className="block text-xs font-medium text-slate-700">Category *</label>
               <select
+                id="expenses-category-2"
                 value={editExpenseCategory}
                 onChange={(e) => setEditExpenseCategory(e.target.value as ExpenseCategory)}
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
@@ -537,8 +530,9 @@ export default function ExpensesPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Expense Date</label>
+            <label htmlFor="expenses-expense-date-2" className="block text-xs font-medium text-slate-700">Expense Date</label>
             <input
+              id="expenses-expense-date-2"
               type="date"
               value={editExpenseDate}
               onChange={(e) => setEditExpenseDate(e.target.value)}
@@ -547,8 +541,9 @@ export default function ExpensesPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Note</label>
+            <label htmlFor="expenses-note" className="block text-xs font-medium text-slate-700">Note</label>
             <input
+              id="expenses-note"
               type="text"
               value={editNote}
               onChange={(e) => setEditNote(e.target.value)}
@@ -569,7 +564,7 @@ export default function ExpensesPage() {
             <Button
               variant="primary"
               size="sm"
-              className="bg-slate-900 hover:bg-slate-800 text-white"
+              className="bg-primary hover:bg-primary-hover text-white"
               onClick={() => updateExpenseMutation.mutate()}
               disabled={updateExpenseMutation.isPending}
               isLoading={updateExpenseMutation.isPending}

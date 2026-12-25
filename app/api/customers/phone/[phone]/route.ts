@@ -1,11 +1,13 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { logAudit } from "@/lib/server/audit";
+import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
-import { dbQuery } from "@/lib/server/db";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
-import { handleApiError, jsonOk } from "@/lib/server/response";
+import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
 
 interface CustomerRow extends RowDataPacket {
   id: string;
@@ -34,6 +36,7 @@ interface DuePaymentRow extends RowDataPacket {
   id: string;
   sale_id: number | null;
   amount: string;
+  method: string;
   note: string | null;
   created_at: Date;
   created_by_name: string | null;
@@ -53,16 +56,12 @@ function decodePhone(phoneParam: string) {
 }
 
 const updateCustomerSchema = z.object({
-  phone: z.string().min(8).max(40),
+  phone: z.string().trim().min(8, "Phone number must be at least 8 digits").max(40),
   name: z.string().max(191).nullable().optional(),
   address: z.string().max(255).nullable().optional(),
   note: z.string().max(2000).nullable().optional(),
+  type: z.enum(["VIP", "Regular", "Wholesale"]).optional(),
 });
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
 
 export async function GET(
   request: NextRequest,
@@ -106,11 +105,11 @@ export async function GET(
          FROM sales
          WHERE customer_id = ? AND due > 0
          ORDER BY created_at ASC, id ASC
-         LIMIT 100`,
+         LIMIT 500`,
         [customer.id],
       ),
       dbQuery<DuePaymentRow[]>(
-        `SELECT dp.id, dp.sale_id, dp.amount, dp.note, dp.created_at, u.name AS created_by_name
+        `SELECT dp.id, dp.sale_id, dp.amount, dp.method, dp.note, dp.created_at, u.name AS created_by_name
          FROM due_payments dp
          LEFT JOIN users u ON u.id = dp.created_by
          WHERE dp.customer_id = ?
@@ -166,75 +165,66 @@ export async function PUT(
       throw new ApiError(400, "Customer phone is required");
     }
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
+    const payload = await readJson(request, updateCustomerSchema);
 
-    const parsed = updateCustomerSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid customer payload");
-    }
-
-    const nextPhone = parsed.data.phone.trim();
-    const nextName = cleanText(parsed.data.name);
-    const nextAddress = cleanText(parsed.data.address);
-    const nextNote = cleanText(parsed.data.note);
-
-    if (!nextPhone) {
-      throw new ApiError(422, "Customer phone is required");
-    }
-
-    const currentRows = await dbQuery<CustomerRow[]>(
-      `SELECT id, name, phone, address, note, type, due, loyalty_points, is_active, created_at, updated_at
-       FROM customers
-       WHERE phone = ?
-       LIMIT 1`,
-      [currentPhone],
-    );
-
-    const existingCustomer = currentRows[0];
-    if (!existingCustomer) {
-      throw new ApiError(404, "Customer not found");
-    }
-
-    if (nextPhone !== currentPhone) {
-      const duplicateRows = await dbQuery<Array<RowDataPacket & { id: string }>>(
-        `SELECT id
-         FROM customers
-         WHERE phone = ? AND id <> ?
-         LIMIT 1`,
-        [nextPhone, existingCustomer.id],
+    const updatedCustomer = await withTransaction(async (conn) => {
+      const columns = `id, name, phone, address, note, type, due, loyalty_points, is_active, created_at, updated_at`;
+      const [currentRows] = await conn.query<CustomerRow[]>(
+        `SELECT ${columns} FROM customers WHERE phone = ? LIMIT 1 FOR UPDATE`,
+        [currentPhone],
       );
 
-      if (duplicateRows[0]) {
-        throw new ApiError(409, "Phone already exists for another customer");
+      const existing = currentRows[0];
+      if (!existing) {
+        throw new ApiError(404, "Customer not found");
       }
-    }
 
-    await dbQuery(
-      `UPDATE customers
-       SET phone = ?, name = ?, address = ?, note = ?, updated_at = NOW()
-       WHERE id = ?`,
-      [nextPhone, nextName, nextAddress, nextNote, existingCustomer.id],
-    );
+      const next = {
+        phone: payload.phone,
+        name: cleanText(payload.name),
+        address: cleanText(payload.address),
+        note: cleanText(payload.note),
+        type: payload.type ?? existing.type,
+      };
 
-    const updatedRows = await dbQuery<CustomerRow[]>(
-      `SELECT id, name, phone, address, note, type, due, loyalty_points, is_active, created_at, updated_at
-       FROM customers
-       WHERE id = ?
-       LIMIT 1`,
-      [existingCustomer.id],
-    );
+      await conn.execute(
+        `UPDATE customers
+         SET phone = ?, name = ?, address = ?, note = ?, type = ?, updated_at = NOW()
+         WHERE id = ?`,
+        [next.phone, next.name, next.address, next.note, next.type, existing.id],
+      );
 
-    const updatedCustomer = updatedRows[0];
-    if (!updatedCustomer) {
-      throw new ApiError(500, "Failed to load updated customer");
-    }
+      const changes = (Object.keys(next) as Array<keyof typeof next>)
+        .filter((key) => (existing[key] ?? null) !== next[key])
+        .map((key) => `${key}: "${existing[key] ?? ""}" -> "${next[key] ?? ""}"`);
 
-    return jsonOk({
-      customer: updatedCustomer,
+      await logAudit(
+        {
+          action: "Customer Updated",
+          tableName: "customers",
+          recordId: existing.id,
+          detail: `Customer ${existing.phone} updated. ${changes.join("; ") || "No changes"}`,
+          userId: user.id,
+          userEmail: user.email,
+        },
+        request,
+        conn,
+      );
+
+      const [updatedRows] = await conn.query<CustomerRow[]>(
+        `SELECT ${columns} FROM customers WHERE id = ?`,
+        [existing.id],
+      );
+
+      return updatedRows[0];
     });
+
+    return jsonOk({ customer: updatedCustomer });
   } catch (error) {
+    if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
+      return jsonError("Phone already exists for another customer", 409);
+    }
+
     return handleApiError(error);
   }
 }

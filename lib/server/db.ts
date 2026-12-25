@@ -5,8 +5,9 @@ import mysql, {
   type ResultSetHeader,
   type RowDataPacket,
 } from "mysql2/promise";
-import { appEnv, parseDatabaseUrl } from "@/lib/server/env";
-import { isDbConnectionCapacityError } from "@/lib/server/errors";
+import { buildDbConfig } from "@/lib/server/db-config";
+import { appEnv } from "@/lib/server/env";
+import { isDbConnectionCapacityError, isDbRetryableTransactionError } from "@/lib/server/errors";
 
 type DbParam = string | number | boolean | Date | null;
 type GlobalWithDbPool = typeof globalThis & {
@@ -42,24 +43,25 @@ async function runWithCapacityRetry<T>(operation: () => Promise<T>) {
 }
 
 function createPool() {
-  const dbFromUrl = parseDatabaseUrl();
-
-  return mysql.createPool({
-    host: dbFromUrl?.host ?? appEnv.DB_HOST,
-    port: dbFromUrl?.port ?? appEnv.DB_PORT,
-    user: dbFromUrl?.user ?? appEnv.DB_USER,
-    password: dbFromUrl?.password ?? appEnv.DB_PASSWORD,
-    database: dbFromUrl?.database ?? appEnv.DB_NAME,
+  const pool = mysql.createPool({
+    ...buildDbConfig(appEnv),
     waitForConnections: true,
     connectionLimit: appEnv.DB_POOL_LIMIT,
     maxIdle: appEnv.DB_POOL_LIMIT,
     idleTimeout: 60_000,
     queueLimit: appEnv.DB_POOL_QUEUE_LIMIT,
     connectTimeout: appEnv.DB_CONNECT_TIMEOUT_MS,
-    timezone: "Z",
     enableKeepAlive: true,
     keepAliveInitialDelay: 0,
   });
+
+  // Every connection stores and reads instants in UTC, whatever the server's own
+  // time zone is. Queries on a connection run in order, so this always runs first.
+  pool.pool.on("connection", (connection) => {
+    connection.query("SET time_zone = '+00:00', SESSION group_concat_max_len = 1048576");
+  });
+
+  return pool;
 }
 
 export function getPool() {
@@ -100,7 +102,30 @@ export async function dbExecute(
   return result;
 }
 
+const TRANSACTION_MAX_ATTEMPTS = 5;
+
+/**
+ * Runs the callback in a transaction. The callback runs again from the start when
+ * MySQL picks the transaction as a deadlock victim, so keep side effects other
+ * than SQL out of it.
+ */
 export async function withTransaction<T>(
+  callback: (conn: PoolConnection) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await runTransaction(callback);
+    } catch (error) {
+      if (!isDbRetryableTransactionError(error) || attempt >= TRANSACTION_MAX_ATTEMPTS) {
+        throw error;
+      }
+
+      await wait(Math.random() * 40 * 2 ** attempt);
+    }
+  }
+}
+
+async function runTransaction<T>(
   callback: (conn: PoolConnection) => Promise<T>,
 ): Promise<T> {
   const conn = await runWithCapacityRetry(() => getPool().getConnection());

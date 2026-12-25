@@ -1,12 +1,15 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { hashPassword } from "@/lib/server/auth";
 import { logAudit } from "@/lib/server/audit";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { endUserSessions } from "@/lib/server/sessions";
 
 interface StaffUserRow extends RowDataPacket {
   id: string;
@@ -25,15 +28,12 @@ const updateStaffStatusSchema = z.object({
 });
 
 const updateStaffProfileSchema = z.object({
-  name: z.string().min(2).max(120),
-  email: z.string().email().max(191),
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(191),
   phone: z.string().max(30).optional().nullable(),
+  /** Sets a new password and signs the person out everywhere. */
+  password: z.string().min(8, "Password must be at least 8 characters").max(100).optional(),
 });
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
 
 function parseUserId(value: string) {
   const userId = decodeURIComponent(value).trim();
@@ -94,7 +94,7 @@ export async function PATCH(
            u.created_at,
            u.updated_at
          FROM users u
-         WHERE u.id = ? AND u.role = 'staff'
+         WHERE u.id = ? AND u.role = 'staff' AND u.deleted_at IS NULL
          LIMIT 1
          FOR UPDATE`,
         [userId],
@@ -111,6 +111,10 @@ export async function PATCH(
          WHERE id = ?`,
         [targetActive ? 1 : 0, row.id],
       );
+
+      if (!targetActive) {
+        await endUserSessions(conn, row.id);
+      }
 
       const [updatedRows] = await conn.query<StaffUserRow[]>(
         `SELECT
@@ -173,6 +177,7 @@ export async function PUT(
 
     const payload = parsed.data;
     const nextEmail = payload.email.trim().toLowerCase();
+    const passwordHash = payload.password ? await hashPassword(payload.password) : null;
 
     const updatedUser = await withTransaction(async (conn) => {
       const [rows] = await conn.query<StaffUserRow[]>(
@@ -187,7 +192,7 @@ export async function PUT(
            u.created_at,
            u.updated_at
          FROM users u
-         WHERE u.id = ? AND u.role = 'staff'
+         WHERE u.id = ? AND u.role = 'staff' AND u.deleted_at IS NULL
          LIMIT 1
          FOR UPDATE`,
         [userId],
@@ -204,6 +209,11 @@ export async function PUT(
          WHERE id = ?`,
         [payload.name.trim(), nextEmail, cleanText(payload.phone), row.id],
       );
+
+      if (passwordHash) {
+        await conn.execute(`UPDATE users SET password_hash = ? WHERE id = ?`, [passwordHash, row.id]);
+        await endUserSessions(conn, row.id);
+      }
 
       const [updatedRows] = await conn.query<StaffUserRow[]>(
         `SELECT
@@ -227,7 +237,7 @@ export async function PUT(
           action: "Staff User Updated",
           tableName: "users",
           recordId: row.id,
-          detail: `Staff user ${row.email} updated to ${nextEmail}`,
+          detail: `Staff user ${row.email} updated to ${nextEmail}${passwordHash ? " with a new password" : ""}`,
           userId: user.id,
           userEmail: user.email,
         },
@@ -272,7 +282,7 @@ export async function DELETE(
            u.created_at,
            u.updated_at
          FROM users u
-         WHERE u.id = ? AND u.role = 'staff'
+         WHERE u.id = ? AND u.role = 'staff' AND u.deleted_at IS NULL
          LIMIT 1
          FOR UPDATE`,
         [userId],
@@ -283,12 +293,15 @@ export async function DELETE(
         throw new ApiError(404, "Staff user not found");
       }
 
+      // Sales and stock changes keep pointing to this person, so the row stays. The
+      // email is released for a new account.
       await conn.execute(
-        `DELETE FROM users
-         WHERE id = ? AND role = 'staff'
-         LIMIT 1`,
+        `UPDATE users
+         SET is_active = 0, deleted_at = NOW(), email = CONCAT(id, '@deleted.invalid'), updated_at = NOW()
+         WHERE id = ?`,
         [row.id],
       );
+      await endUserSessions(conn, row.id);
 
       await logAudit(
         {
@@ -308,15 +321,6 @@ export async function DELETE(
 
     return jsonOk({ user: serializeUser(deletedUser) });
   } catch (error) {
-    if (
-      typeof error === "object"
-      && error
-      && "code" in error
-      && (error.code === "ER_ROW_IS_REFERENCED_2" || error.code === "ER_ROW_IS_REFERENCED")
-    ) {
-      return handleApiError(new ApiError(409, "Cannot delete this staff user because related records exist"));
-    }
-
     return handleApiError(error);
   }
 }

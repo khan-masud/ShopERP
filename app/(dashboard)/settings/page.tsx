@@ -6,19 +6,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
   Building2,
-  Check,
   Globe,
   Image as ImageIcon,
-  Phone,
-  RotateCcw,
   Save,
   Trash2,
-  UploadCloud,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import type { VatMode } from "@/lib/pricing";
 import { formatDateTime } from "@/lib/utils";
 
 type DateFormat = "DD-MM-YYYY" | "MM-DD-YYYY" | "YYYY-MM-DD";
@@ -35,6 +32,15 @@ type SiteSettings = {
   address: string | null;
   logo_url: string | null;
   favicon_url: string | null;
+  receipt_footer: string | null;
+  primary_color: string;
+  accent_color: string;
+  low_stock_threshold: number;
+  vat_percent: number;
+  vat_mode: VatMode;
+  staff_max_discount_percent: number;
+  is_pos_rounding_enabled: boolean;
+  maintenance_mode: boolean;
   updated_at: string | null;
 };
 
@@ -63,6 +69,15 @@ const defaultSettings: SiteSettings = {
   address: null,
   logo_url: null,
   favicon_url: null,
+  receipt_footer: null,
+  primary_color: "#0f172a",
+  accent_color: "#2563eb",
+  low_stock_threshold: 10,
+  vat_percent: 0,
+  vat_mode: "inclusive",
+  staff_max_discount_percent: 100,
+  is_pos_rounding_enabled: false,
+  maintenance_mode: false,
   updated_at: null,
 };
 
@@ -199,8 +214,9 @@ export default function ShopSettingsPage() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Full Store Name *</label>
+                <label htmlFor="settings-full-store-name" className="block text-xs font-medium text-slate-700">Full Store Name *</label>
                 <input
+                  id="settings-full-store-name"
                   type="text"
                   value={currentSettings.site_name}
                   onChange={(e) => setField("site_name", e.target.value)}
@@ -209,8 +225,9 @@ export default function ShopSettingsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Short Name / Code</label>
+                <label htmlFor="settings-short-name-code" className="block text-xs font-medium text-slate-700">Short Name / Code</label>
                 <input
+                  id="settings-short-name-code"
                   type="text"
                   value={currentSettings.short_name}
                   onChange={(e) => setField("short_name", e.target.value)}
@@ -219,8 +236,9 @@ export default function ShopSettingsPage() {
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700">Tagline / Subtitle</label>
+                <label htmlFor="settings-tagline-subtitle" className="block text-xs font-medium text-slate-700">Tagline / Subtitle</label>
                 <input
+                  id="settings-tagline-subtitle"
                   type="text"
                   value={currentSettings.tagline}
                   onChange={(e) => setField("tagline", e.target.value)}
@@ -239,7 +257,7 @@ export default function ShopSettingsPage() {
                 Branding Assets
               </h3>
               <p className="text-xs text-slate-500">
-                Upload clean PNG, SVG or WEBP logos for header & thermal receipts
+                PNG, JPG or WEBP pictures for the header and receipts
               </p>
             </div>
 
@@ -279,10 +297,10 @@ export default function ShopSettingsPage() {
                 <label className="block">
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    accept="image/png,image/jpeg,image/webp"
                     onChange={(e) => handleAssetUpload("logo", e)}
                     disabled={isUploadingLogo}
-                    className="block w-full cursor-pointer text-xs text-slate-500 file:mr-2 file:rounded-md file:border-0 file:bg-slate-900 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-800"
+                    className="block w-full cursor-pointer text-xs text-slate-500 file:mr-2 file:rounded-md file:border-0 file:bg-primary file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-primary-hover"
                   />
                 </label>
               </div>
@@ -322,10 +340,10 @@ export default function ShopSettingsPage() {
                 <label className="block">
                   <input
                     type="file"
-                    accept="image/png,image/svg+xml,image/x-icon,.ico"
+                    accept="image/png,image/x-icon,.ico"
                     onChange={(e) => handleAssetUpload("favicon", e)}
                     disabled={isUploadingFavicon}
-                    className="block w-full cursor-pointer text-xs text-slate-500 file:mr-2 file:rounded-md file:border-0 file:bg-slate-900 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-800"
+                    className="block w-full cursor-pointer text-xs text-slate-500 file:mr-2 file:rounded-md file:border-0 file:bg-primary file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-primary-hover"
                   />
                 </label>
               </div>
@@ -344,10 +362,17 @@ export default function ShopSettingsPage() {
               </p>
             </div>
 
+            <datalist id="settings-timezones">
+              {Intl.supportedValuesOf("timeZone").map((zone) => (
+                <option key={zone} value={zone} />
+              ))}
+            </datalist>
+
             <div className="grid gap-4 md:grid-cols-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Currency Symbol</label>
+                <label htmlFor="settings-currency-symbol" className="block text-xs font-medium text-slate-700">Currency Symbol</label>
                 <input
+                  id="settings-currency-symbol"
                   type="text"
                   value={currentSettings.currency_symbol}
                   onChange={(e) => setField("currency_symbol", e.target.value)}
@@ -356,8 +381,9 @@ export default function ShopSettingsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Date Format</label>
+                <label htmlFor="settings-date-format" className="block text-xs font-medium text-slate-700">Date Format</label>
                 <select
+                  id="settings-date-format"
                   value={currentSettings.date_format}
                   onChange={(e) => setField("date_format", e.target.value as DateFormat)}
                   className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
@@ -369,9 +395,11 @@ export default function ShopSettingsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Timezone</label>
+                <label htmlFor="settings-timezone" className="block text-xs font-medium text-slate-700">Timezone</label>
                 <input
+                  id="settings-timezone"
                   type="text"
+                  list="settings-timezones"
                   value={currentSettings.timezone}
                   onChange={(e) => setField("timezone", e.target.value)}
                   className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
@@ -379,8 +407,9 @@ export default function ShopSettingsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Official Phone Number</label>
+                <label htmlFor="settings-official-phone-number" className="block text-xs font-medium text-slate-700">Official Phone Number</label>
                 <input
+                  id="settings-official-phone-number"
                   type="text"
                   value={toInputValue(currentSettings.phone_number)}
                   onChange={(e) => setField("phone_number", e.target.value || null)}
@@ -390,8 +419,9 @@ export default function ShopSettingsPage() {
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700">Store Physical Address</label>
+                <label htmlFor="settings-store-physical-address" className="block text-xs font-medium text-slate-700">Store Physical Address</label>
                 <input
+                  id="settings-store-physical-address"
                   type="text"
                   value={toInputValue(currentSettings.address)}
                   onChange={(e) => setField("address", e.target.value || null)}
@@ -402,12 +432,139 @@ export default function ShopSettingsPage() {
             </div>
           </Card>
 
+          {/* Selling rules */}
+          <Card className="p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-semibold text-slate-900">Selling, VAT and Receipts</h3>
+              <p className="text-xs text-slate-500">These apply to new sales. Earlier sales keep their VAT</p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-4">
+              <div>
+                <label htmlFor="settings-vat" className="block text-xs font-medium text-slate-700">VAT (%)</label>
+                <input
+                  id="settings-vat"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={currentSettings.vat_percent}
+                  onChange={(e) => setField("vat_percent", Number(e.target.value))}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="settings-vat-calculation" className="block text-xs font-medium text-slate-700">VAT Calculation</label>
+                <select
+                  id="settings-vat-calculation"
+                  value={currentSettings.vat_mode}
+                  onChange={(e) => setField("vat_mode", e.target.value as VatMode)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                >
+                  <option value="inclusive">Prices already include VAT</option>
+                  <option value="exclusive">Add VAT to the bill</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="settings-highest-staff-discount" className="block text-xs font-medium text-slate-700">Highest Staff Discount (%)</label>
+                <input
+                  id="settings-highest-staff-discount"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={currentSettings.staff_max_discount_percent}
+                  onChange={(e) => setField("staff_max_discount_percent", Number(e.target.value))}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="settings-low-stock-level-for-new-products" className="block text-xs font-medium text-slate-700">Low Stock Level for New Products</label>
+                <input
+                  id="settings-low-stock-level-for-new-products"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={currentSettings.low_stock_threshold}
+                  onChange={(e) => setField("low_stock_threshold", Number(e.target.value))}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-4">
+                <label htmlFor="settings-text-at-the-bottom-of-the-receipt" className="block text-xs font-medium text-slate-700">Text at the Bottom of the Receipt</label>
+                <textarea
+                  id="settings-text-at-the-bottom-of-the-receipt"
+                  rows={2}
+                  maxLength={500}
+                  value={toInputValue(currentSettings.receipt_footer)}
+                  onChange={(e) => setField("receipt_footer", e.target.value || null)}
+                  placeholder="Thank you for your business."
+                  className="mt-1 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 p-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="settings-button-and-menu-colour" className="block text-xs font-medium text-slate-700">Button and Menu Colour</label>
+                <input
+                  id="settings-button-and-menu-colour"
+                  type="color"
+                  value={currentSettings.primary_color}
+                  onChange={(e) => setField("primary_color", e.target.value)}
+                  className="mt-1 h-9 w-full cursor-pointer rounded-lg border border-slate-200/90 bg-white p-1"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="settings-highlight-colour" className="block text-xs font-medium text-slate-700">Highlight Colour</label>
+                <input
+                  id="settings-highlight-colour"
+                  type="color"
+                  value={currentSettings.accent_color}
+                  onChange={(e) => setField("accent_color", e.target.value)}
+                  className="mt-1 h-9 w-full cursor-pointer rounded-lg border border-slate-200/90 bg-white p-1"
+                />
+              </div>
+
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <label className="flex items-start gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={currentSettings.is_pos_rounding_enabled}
+                  onChange={(e) => setField("is_pos_rounding_enabled", e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                />
+                <span>
+                  <span className="font-medium text-slate-900">Round bills to a whole amount</span>
+                  <span className="block text-slate-500">For example 99.60 becomes 100</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={currentSettings.maintenance_mode}
+                  onChange={(e) => setField("maintenance_mode", e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                />
+                <span>
+                  <span className="font-medium text-slate-900">Maintenance mode</span>
+                  <span className="block text-slate-500">Staff cannot use the system until you turn this off</span>
+                </span>
+              </label>
+            </div>
+          </Card>
+
           {/* Action Bar */}
           <div className="flex items-center justify-between pt-2">
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setDraft(defaultSettings)}
+              onClick={() => setDraft({ ...defaultSettings, updated_at: savedSettings.updated_at })}
               disabled={saveMutation.isPending}
               className="text-xs text-slate-500"
             >
@@ -428,7 +585,7 @@ export default function ShopSettingsPage() {
                 disabled={!hasChanges || saveMutation.isPending}
                 isLoading={saveMutation.isPending}
                 size="sm"
-                className="bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+                className="bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
               >
                 <Save size={14} />
                 Save Settings

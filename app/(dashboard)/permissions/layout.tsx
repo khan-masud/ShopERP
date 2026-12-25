@@ -1,4 +1,7 @@
+import type { Metadata } from "next";
 import { guardAdminPage } from "@/lib/server/page-guards";
+
+export const metadata: Metadata = { title: "Permissions" };
 
 export default async function PermissionsLayout({
   children,

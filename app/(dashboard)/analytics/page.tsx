@@ -4,13 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
-  ArrowDownRight,
-  ArrowUpRight,
-  BarChart3,
-  Calendar,
   CreditCard,
   DollarSign,
-  Package,
   RotateCcw,
   TrendingUp,
 } from "lucide-react";
@@ -27,6 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatCard } from "@/components/ui/StatCard";
+import { lastDays } from "@/lib/report-ranges";
 import { formatTaka } from "@/lib/utils";
 
 type TrendPoint = {
@@ -53,46 +49,8 @@ type ReportsOverviewResponse = {
   };
 };
 
-type GroupBy = "day" | "month";
 type MetricKey = "sales_total" | "due_total" | "expense_total" | "net_profit";
 type ProductSortBy = "profit" | "margin";
-
-type RangeResponse = {
-  range: {
-    from: string;
-    to: string;
-    group_by: GroupBy;
-  };
-  summary: {
-    sale_count: number;
-    sales_total: number;
-    due_total: number;
-    due_collected: number;
-    expense_total: number;
-    gross_profit: number;
-    net_profit: number;
-    outstanding_due: number;
-  };
-  trend: TrendPoint[];
-  inventory?: {
-    snapshot: {
-      total_products: number;
-      total_stock_units: number;
-      low_stock_count: number;
-      out_of_stock_count: number;
-      stock_value_buy: number;
-      stock_value_sell: number;
-    };
-    movement: {
-      restocked_units: number;
-      sold_units: number;
-      adjustment_net_units: number;
-    };
-  };
-  meta: {
-    points: number;
-  };
-};
 
 type ProductProfitRow = {
   rank: number;
@@ -135,36 +93,15 @@ const metricOptions: Array<{ key: MetricKey; label: string; color: string; fill:
   { key: "expense_total", label: "Expenses", color: "#e11d48", fill: "#fff1f2" },
 ];
 
-function formatInputDate(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function buildDefaultDateRange() {
-  const end = new Date();
-  const start = new Date(end);
-  start.setDate(end.getDate() - 29);
-
-  return {
-    from: formatInputDate(start),
-    to: formatInputDate(end),
-  };
+  const { from, to } = lastDays(30);
+  return { from, to };
 }
 
 async function fetchReportsOverview() {
   const res = await fetch("/api/reports/overview", { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<ReportsOverviewResponse> | ApiErrorPayload;
   if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load overview");
-  return payload.data;
-}
-
-async function fetchRangeReports(from: string, to: string, groupBy: GroupBy) {
-  const params = new URLSearchParams({ from, to, group_by: groupBy });
-  const res = await fetch(`/api/reports/range?${params.toString()}`, { cache: "no-store" });
-  const payload = (await res.json()) as ApiSuccess<RangeResponse> | ApiErrorPayload;
-  if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load range reports");
   return payload.data;
 }
 
@@ -188,6 +125,7 @@ function formatDayLabel(dayKey: string) {
   return new Intl.DateTimeFormat("en-BD", {
     month: "short",
     day: "2-digit",
+    timeZone: "UTC",
   }).format(date);
 }
 
@@ -196,11 +134,8 @@ function formatMonthLabel(monthKey: string) {
   return new Intl.DateTimeFormat("en-BD", {
     month: "short",
     year: "2-digit",
+    timeZone: "UTC",
   }).format(date);
-}
-
-function formatRangeLabel(period: string, groupBy: GroupBy) {
-  return groupBy === "day" ? formatDayLabel(period) : formatMonthLabel(period);
 }
 
 function validateDateInput(value: string) {
@@ -235,13 +170,11 @@ export default function AnalyticsPage() {
 
   const [fromDate, setFromDate] = useState(defaults.from);
   const [toDate, setToDate] = useState(defaults.to);
-  const [groupBy, setGroupBy] = useState<GroupBy>("day");
   const [productSortBy, setProductSortBy] = useState<ProductSortBy>("profit");
-  const [productLimit, setProductLimit] = useState(12);
+  const [productLimit, setProductLimit] = useState(10);
 
   const [dailyMetric, setDailyMetric] = useState<MetricKey>("sales_total");
   const [monthlyMetric, setMonthlyMetric] = useState<MetricKey>("net_profit");
-  const [rangeMetric, setRangeMetric] = useState<MetricKey>("net_profit");
   const [isChartClientReady, setIsChartClientReady] = useState(false);
 
   useEffect(() => {
@@ -256,18 +189,12 @@ export default function AnalyticsPage() {
     [fromDate, toDate],
   );
 
-  const { data: overviewData, isLoading: overviewLoading, isError: overviewError } = useQuery({
+  const { data: overviewData, isLoading: overviewLoading, error: overviewError } = useQuery({
     queryKey: ["analytics-overview"],
     queryFn: fetchReportsOverview,
   });
 
-  const { data: rangeData, isLoading: rangeLoading, isError: rangeError } = useQuery({
-    queryKey: ["analytics-range", fromDate, toDate, groupBy],
-    queryFn: () => fetchRangeReports(fromDate, toDate, groupBy),
-    enabled: isCustomRangeValid,
-  });
-
-  const { data: productData, isLoading: productsLoading, isError: productsError } = useQuery({
+  const { data: productData, isLoading: productsLoading, error: productsError } = useQuery({
     queryKey: ["analytics-products", fromDate, toDate, productSortBy, productLimit],
     queryFn: () => fetchProductProfitReport(fromDate, toDate, productSortBy, productLimit),
     enabled: isCustomRangeValid,
@@ -283,14 +210,8 @@ export default function AnalyticsPage() {
     [overviewData],
   );
 
-  const rangeChartData = useMemo(
-    () => (rangeData?.trend ?? []).map((point) => ({ ...point, label: formatRangeLabel(point.period, groupBy) })),
-    [groupBy, rangeData],
-  );
-
   const selectedDailyMetric = metricOptions.find((item) => item.key === dailyMetric) ?? metricOptions[0];
   const selectedMonthlyMetric = metricOptions.find((item) => item.key === monthlyMetric) ?? metricOptions[0];
-  const selectedRangeMetric = metricOptions.find((item) => item.key === rangeMetric) ?? metricOptions[0];
 
   const weeklySalesGrowth = useMemo(
     () => calculateWindowGrowth(overviewData?.daily_trend ?? [], "sales_total", 7),
@@ -323,21 +244,15 @@ export default function AnalyticsPage() {
     return toPercent(netProfit, sales);
   }, [overviewData]);
 
-  const inventoryRisk = useMemo(() => {
-    const snapshot = rangeData?.inventory?.snapshot;
-    if (!snapshot || snapshot.total_products <= 0) return null;
-    const atRisk = snapshot.low_stock_count + snapshot.out_of_stock_count;
-    return toPercent(atRisk, snapshot.total_products);
-  }, [rangeData]);
-
   return (
     <div className="space-y-6">
       {/* Date Range & Controls Filter Bar */}
       <Card className="p-4">
-        <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 items-end">
+        <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 items-end">
           <div>
-            <label className="block text-xs font-medium text-slate-700">From Date</label>
+            <label htmlFor="analytics-from-date" className="block text-xs font-medium text-slate-700">From Date</label>
             <input
+              id="analytics-from-date"
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
@@ -346,8 +261,9 @@ export default function AnalyticsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">To Date</label>
+            <label htmlFor="analytics-to-date" className="block text-xs font-medium text-slate-700">To Date</label>
             <input
+              id="analytics-to-date"
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
@@ -356,20 +272,9 @@ export default function AnalyticsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Trend Grouping</label>
+            <label htmlFor="analytics-product-ranking" className="block text-xs font-medium text-slate-700">Product Ranking</label>
             <select
-              value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value as GroupBy)}
-              className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
-            >
-              <option value="day">By Day</option>
-              <option value="month">By Month</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700">Product Ranking</label>
-            <select
+              id="analytics-product-ranking"
               value={productSortBy}
               onChange={(e) => setProductSortBy(e.target.value as ProductSortBy)}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
@@ -380,8 +285,9 @@ export default function AnalyticsPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Display Limit</label>
+            <label htmlFor="analytics-display-limit" className="block text-xs font-medium text-slate-700">Display Limit</label>
             <select
+              id="analytics-display-limit"
               value={String(productLimit)}
               onChange={(e) => setProductLimit(Number(e.target.value))}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
@@ -402,9 +308,8 @@ export default function AnalyticsPage() {
                 const fallback = buildDefaultDateRange();
                 setFromDate(fallback.from);
                 setToDate(fallback.to);
-                setGroupBy("day");
                 setProductSortBy("profit");
-                setProductLimit(12);
+                setProductLimit(10);
               }}
             >
               <RotateCcw size={13} />
@@ -413,6 +318,13 @@ export default function AnalyticsPage() {
           </div>
         </div>
       </Card>
+
+      {overviewLoading ? (
+        <Card className="p-8 text-center text-xs text-slate-500">Loading analytics...</Card>
+      ) : null}
+      {overviewError ? (
+        <Card className="p-8 text-center text-xs text-rose-600">{overviewError.message}</Card>
+      ) : null}
 
       {overviewData ? (
         <>
@@ -508,7 +420,7 @@ export default function AnalyticsPage() {
                       onClick={() => setDailyMetric(opt.key)}
                       className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                         dailyMetric === opt.key
-                          ? "bg-slate-900 text-white"
+                          ? "bg-primary text-white"
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                       }`}
                     >
@@ -520,7 +432,7 @@ export default function AnalyticsPage() {
 
               <div className="h-64 min-w-0">
                 {isChartClientReady ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
                     <AreaChart data={dailyChartData} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                       <XAxis dataKey="label" tick={{ fill: "#94a3b8", fontSize: 11 }} />
@@ -559,7 +471,7 @@ export default function AnalyticsPage() {
                       onClick={() => setMonthlyMetric(opt.key)}
                       className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                         monthlyMetric === opt.key
-                          ? "bg-slate-900 text-white"
+                          ? "bg-primary text-white"
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                       }`}
                     >
@@ -571,7 +483,7 @@ export default function AnalyticsPage() {
 
               <div className="h-64 min-w-0">
                 {isChartClientReady ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
                     <AreaChart data={monthlyChartData} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                       <XAxis dataKey="label" tick={{ fill: "#94a3b8", fontSize: 11 }} />
@@ -628,6 +540,12 @@ export default function AnalyticsPage() {
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-slate-400">
                         Calculating product profit metrics...
+                      </td>
+                    </tr>
+                  ) : productsError ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center text-rose-600">
+                        {productsError.message}
                       </td>
                     </tr>
                   ) : productData?.products.length === 0 ? (

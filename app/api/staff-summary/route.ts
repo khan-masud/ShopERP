@@ -1,9 +1,11 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { dbQuery } from "@/lib/server/db";
-import { ApiError } from "@/lib/server/errors";
-import { requireUserFromRequest, type SessionUser } from "@/lib/server/require-user";
+import { addDays, businessToday, startOfBusinessDay } from "@/lib/server/business-time";
+import { parsePositiveInt } from "@/lib/server/request";
+import { requireAdminFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { getShopTimeZone } from "@/lib/server/site-settings";
 
 type QueryParam = string | number | boolean | Date | null;
 
@@ -34,22 +36,6 @@ interface SummaryRow extends RowDataPacket {
   total_due: string;
 }
 
-function assertAdmin(user: SessionUser) {
-  if (user.role !== "admin") {
-    throw new ApiError(403, "Only admin can access staff summary");
-  }
-}
-
-function parsePositiveInt(value: string | null, fallback: number, max: number) {
-  const parsed = Number(value ?? fallback);
-
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-
-  return Math.min(Math.max(Math.floor(parsed), 1), max);
-}
-
 function parseRange(value: string | null): RangeFilter {
   const normalized = (value ?? "month").trim().toLowerCase();
 
@@ -60,30 +46,23 @@ function parseRange(value: string | null): RangeFilter {
   return "month";
 }
 
-function getSalesDateCondition(range: RangeFilter) {
+/** First shop day of the current day, week (from Monday), month or year. */
+function firstDay(range: Exclude<RangeFilter, "all">, today: string) {
   if (range === "day") {
-    return "DATE(s.created_at) = CURRENT_DATE";
+    return today;
   }
 
   if (range === "week") {
-    return "YEARWEEK(s.created_at, 1) = YEARWEEK(CURRENT_DATE, 1)";
+    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    return addDays(today, -((weekday + 6) % 7));
   }
 
-  if (range === "month") {
-    return "YEAR(s.created_at) = YEAR(CURRENT_DATE) AND MONTH(s.created_at) = MONTH(CURRENT_DATE)";
-  }
-
-  if (range === "year") {
-    return "YEAR(s.created_at) = YEAR(CURRENT_DATE)";
-  }
-
-  return "1 = 1";
+  return range === "month" ? `${today.slice(0, 7)}-01` : `${today.slice(0, 4)}-01-01`;
 }
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await requireUserFromRequest(request);
-    assertAdmin(user);
+    await requireAdminFromRequest(request);
 
     const { searchParams } = new URL(request.url);
 
@@ -99,7 +78,7 @@ export async function GET(request: NextRequest) {
     );
     const offset = (page - 1) * pageSize;
 
-    const userConditions: string[] = ["u.role = 'staff'"];
+    const userConditions: string[] = ["u.role = 'staff'", "u.deleted_at IS NULL"];
     const values: QueryParam[] = [];
 
     if (!includeInactive) {
@@ -112,7 +91,11 @@ export async function GET(request: NextRequest) {
     }
 
     const userWhere = `WHERE ${userConditions.join(" AND ")}`;
-    const salesDateCondition = getSalesDateCondition(range);
+    const timeZone = await getShopTimeZone();
+    const salesFrom =
+      range === "all"
+        ? new Date(0)
+        : startOfBusinessDay(firstDay(range, businessToday(timeZone)), timeZone);
 
     const [staffRows, countRows, summaryRows] = await Promise.all([
       dbQuery<StaffSummaryRow[]>(
@@ -130,13 +113,13 @@ export async function GET(request: NextRequest) {
          FROM users u
          LEFT JOIN sales s
            ON s.created_by = u.id
-          AND ${salesDateCondition}
+          AND s.created_at >= ?
          ${userWhere}
          GROUP BY u.id, u.name, u.email, u.phone, u.is_active
          ORDER BY total_sales DESC, sale_count DESC, u.name ASC
          LIMIT ?
          OFFSET ?`,
-        [...values, pageSize, offset],
+        [salesFrom, ...values, pageSize, offset],
       ),
       dbQuery<CountRow[]>(
         `SELECT COUNT(*) AS total_count
@@ -161,11 +144,11 @@ export async function GET(request: NextRequest) {
            FROM users u
            LEFT JOIN sales s
              ON s.created_by = u.id
-            AND ${salesDateCondition}
+            AND s.created_at >= ?
            ${userWhere}
            GROUP BY u.id
          ) agg`,
-        values,
+        [salesFrom, ...values],
       ),
     ]);
 

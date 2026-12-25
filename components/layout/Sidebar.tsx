@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import {
   BarChart3,
   Boxes,
@@ -10,6 +11,7 @@ import {
   HandCoins,
   LayoutDashboard,
   LineChart,
+  Menu,
   ReceiptText,
   Settings,
   Settings2,
@@ -22,6 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { clsx } from "clsx";
+import { SlideOver } from "@/components/ui/SlideOver";
 import type { AppUser } from "@/types/auth";
 import type { SiteBranding } from "@/lib/server/site-settings";
 import { AppVersion } from "@/components/common/AppVersion";
@@ -42,7 +45,6 @@ type MenuItem = {
   icon: LucideIcon;
   moduleKey: string;
   requiredAction?: RequiredAction;
-  badge?: string;
 };
 
 type NavGroup = {
@@ -67,6 +69,53 @@ const bottomNav: MenuItem[] = [
   { href: "/sales", label: "Sales", icon: ReceiptText, moduleKey: "sales", requiredAction: "view" },
 ];
 
+function NavLinks({
+  groups,
+  pathname,
+  light = false,
+  onNavigate,
+}: {
+  groups: NavGroup[];
+  pathname: string;
+  /** For a white background. */
+  light?: boolean;
+  onNavigate?: () => void;
+}) {
+  return groups.map((group) => (
+    <div key={group.title} className="mb-5 space-y-1">
+      <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+        {group.title}
+      </p>
+      <div className="mt-1 space-y-0.5">
+        {group.items.map((item) => {
+          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          const Icon = item.icon;
+
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
+              className={clsx(
+                "group flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-all duration-150",
+                active
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : light
+                    ? "text-slate-700 hover:bg-slate-100"
+                    : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-100",
+              )}
+            >
+              <Icon size={16} className="shrink-0" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  ));
+}
+
 export function Sidebar({
   user,
   permissionMap,
@@ -77,6 +126,7 @@ export function Sidebar({
   branding: SiteBranding;
 }) {
   const pathname = usePathname();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const navGroups: NavGroup[] = [
     {
@@ -122,18 +172,13 @@ export function Sidebar({
     ],
   };
 
-  function filterItems(items: MenuItem[]) {
-    if (user.role === "admin") return items;
-    return items.filter((item) =>
-      hasPermission(permissionMap, item.moduleKey, item.requiredAction ?? "view"),
-    );
-  }
-
-  const visibleBottomItems = user.role === "admin"
-    ? bottomNav
-    : bottomNav.filter((item) =>
-      hasPermission(permissionMap, item.moduleKey, item.requiredAction ?? "view"),
-    );
+  const isVisible = (item: MenuItem) =>
+    user.role === "admin" ||
+    hasPermission(permissionMap, item.moduleKey, item.requiredAction ?? "view");
+  const visibleGroups = [...navGroups, adminGroup]
+    .map((group) => ({ ...group, items: group.items.filter(isVisible) }))
+    .filter((group) => group.items.length > 0);
+  const visibleBottomItems = bottomNav.filter(isVisible);
 
   return (
     <>
@@ -158,89 +203,7 @@ export function Sidebar({
 
         {/* Navigation List */}
         <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {navGroups.map((group) => {
-            const filtered = filterItems(group.items);
-            if (filtered.length === 0) return null;
-
-            return (
-              <div key={group.title} className="space-y-1">
-                <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  {group.title}
-                </p>
-                <div className="mt-1 space-y-0.5">
-                  {filtered.map((item) => {
-                    const active = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
-                    const Icon = item.icon;
-
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        className={clsx(
-                          "group flex items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-all duration-150",
-                          active
-                            ? "bg-blue-600 text-white shadow-xs"
-                            : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-100",
-                        )}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Icon
-                            size={16}
-                            className={clsx(
-                              "shrink-0 transition-colors",
-                              active ? "text-white" : "text-slate-400 group-hover:text-slate-200",
-                            )}
-                          />
-                          <span>{item.label}</span>
-                        </div>
-                        {item.badge ? (
-                          <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] text-blue-300">
-                            {item.badge}
-                          </span>
-                        ) : null}
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-
-          {user.role === "admin" ? (
-            <div className="space-y-1 pt-2 border-t border-slate-800/80">
-              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                {adminGroup.title}
-              </p>
-              <div className="mt-1 space-y-0.5">
-                {adminGroup.items.map((item) => {
-                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-                  const Icon = item.icon;
-
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={clsx(
-                        "group flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-all duration-150",
-                        active
-                          ? "bg-blue-600 text-white shadow-xs"
-                          : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-100",
-                      )}
-                    >
-                      <Icon
-                        size={16}
-                        className={clsx(
-                          "shrink-0 transition-colors",
-                          active ? "text-white" : "text-slate-400 group-hover:text-slate-200",
-                        )}
-                      />
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
+          <NavLinks groups={visibleGroups} pathname={pathname} />
         </div>
 
         {/* User Footer Panel */}
@@ -258,7 +221,7 @@ export function Sidebar({
       </aside>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 backdrop-blur-md shadow-lg lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 backdrop-blur-md shadow-lg lg:hidden">
         {visibleBottomItems.map((item) => {
           const active = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
           const Icon = item.icon;
@@ -268,7 +231,7 @@ export function Sidebar({
               key={item.href}
               href={item.href}
               className={clsx(
-                "flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
+                "flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
                 active ? "text-blue-600" : "text-slate-500 hover:text-slate-800",
               )}
             >
@@ -277,7 +240,24 @@ export function Sidebar({
             </Link>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setIsMenuOpen(true)}
+          className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium text-slate-500 hover:text-slate-800"
+        >
+          <Menu size={18} />
+          <span>More</span>
+        </button>
       </nav>
+
+      <SlideOver isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} title="Menu">
+        <NavLinks
+          groups={visibleGroups}
+          pathname={pathname}
+          light
+          onNavigate={() => setIsMenuOpen(false)}
+        />
+      </SlideOver>
     </>
   );
 }

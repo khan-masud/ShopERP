@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  Barcode,
   Boxes,
   Calendar,
   ChevronLeft,
@@ -21,30 +22,22 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import { z } from "zod";
+import { BarcodeLabels } from "@/components/products/BarcodeLabels";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { SlideOver } from "@/components/ui/SlideOver";
 import { StatCard } from "@/components/ui/StatCard";
-import { formatTaka } from "@/lib/utils";
-
-const categories = [
-  "Food",
-  "Beverages",
-  "Cleaning",
-  "Personal Care",
-  "Snacks",
-  "Household",
-  "Other",
-] as const;
+import { formatDate, formatTaka, getRuntimeSiteSettings, shopDateKey } from "@/lib/utils";
 
 type Product = {
   id: string;
   name: string;
-  category: (typeof categories)[number];
+  category: string;
   sku: string;
   unit: string;
-  buy_price: string;
+  /** Missing for people who may not see it. */
+  buy_price?: string;
   sell_price: string;
   stock: number;
   min_stock: number;
@@ -55,7 +48,7 @@ type Product = {
 
 const createProductSchema = z.object({
   name: z.string().min(2, "Product name must be at least 2 characters"),
-  category: z.enum(categories),
+  category: z.string().trim().min(2, "Category must be at least 2 characters").max(60),
   sku: z.string().optional(),
   unit: z.string().min(1, "Unit is required"),
   buy_price: z.number().nonnegative("Buy price must be non-negative"),
@@ -85,6 +78,7 @@ const defaultProductFormValues: CreateProductValues = {
 
 type ProductsResponse = {
   products: Product[];
+  categories: string[];
   pagination: {
     page: number;
     page_size: number;
@@ -95,7 +89,7 @@ type ProductsResponse = {
     low_stock_count: number;
     stock_out_count: number;
     expiring_soon_count: number;
-    total_product_value: number;
+    total_product_value: number | null;
   };
 };
 
@@ -143,6 +137,8 @@ export default function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
 
+  const [labelProduct, setLabelProduct] = useState<Product | null>(null);
+
   const queryClient = useQueryClient();
 
   const { data, isLoading, isError } = useQuery({
@@ -156,6 +152,7 @@ export default function ProductsPage() {
     staleTime: 60_000,
   });
 
+  const categories = summaryData?.categories ?? [];
   const products = data?.products ?? [];
   const pagination = data?.pagination ?? {
     page,
@@ -167,7 +164,7 @@ export default function ProductsPage() {
   const lowStockCount = summaryData?.summary.low_stock_count ?? 0;
   const stockOutCount = summaryData?.summary.stock_out_count ?? 0;
   const expiringSoonCount = summaryData?.summary.expiring_soon_count ?? 0;
-  const totalProductValue = summaryData?.summary.total_product_value ?? 0;
+  const totalProductValue = summaryData?.summary.total_product_value ?? null;
 
   const form = useForm<CreateProductValues>({
     resolver: zodResolver(createProductSchema),
@@ -289,25 +286,25 @@ export default function ProductsPage() {
 
   function getExpiryBadge(expiryDate: string | null) {
     if (!expiryDate) return null;
-    const expiry = new Date(expiryDate);
-    const now = new Date();
-    const daysLeft = Math.ceil((expiry.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    const day = 24 * 60 * 60 * 1000;
+    const daysLeft = Math.round((Date.parse(expiryDate.slice(0, 10)) - Date.parse(shopDateKey())) / day);
 
     if (daysLeft < 0) return <Badge variant="danger">Expired</Badge>;
     if (daysLeft <= 30) return <Badge variant="warning" dot>{daysLeft}d left</Badge>;
-    return <span className="text-[11px] text-slate-500">{expiry.toLocaleDateString()}</span>;
+    return <span className="text-[11px] text-slate-500">{formatDate(expiryDate.slice(0, 10))}</span>;
   }
 
   return (
     <div className="space-y-6">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <div
+        <button
+          type="button"
           onClick={() => {
             setStockStatus("all");
             setExpiryStatus("all");
             setPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Total SKUs"
@@ -316,14 +313,15 @@ export default function ProductsPage() {
             icon={<Boxes size={15} />}
             hint={stockStatus === "all" && expiryStatus === "all" ? "Showing all" : "Click to view all"}
           />
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => {
             setStockStatus((prev) => (prev === "low_stock" ? "all" : "low_stock"));
             setPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Low Stock"
@@ -332,14 +330,15 @@ export default function ProductsPage() {
             icon={<AlertTriangle size={15} />}
             hint={stockStatus === "low_stock" ? "Filter active" : "At or below min stock"}
           />
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => {
             setStockStatus((prev) => (prev === "out_of_stock" ? "all" : "out_of_stock"));
             setPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Out of Stock"
@@ -348,14 +347,15 @@ export default function ProductsPage() {
             icon={<Package size={15} />}
             hint={stockStatus === "out_of_stock" ? "Filter active" : "0 stock remaining"}
           />
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => {
             setExpiryStatus((prev) => (prev === "expiring_30d" ? "all" : "expiring_30d"));
             setPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Expiring Soon"
@@ -364,15 +364,17 @@ export default function ProductsPage() {
             icon={<Calendar size={15} />}
             hint={expiryStatus === "expiring_30d" ? "Filter active" : "Expiring in <=30 days"}
           />
-        </div>
+        </button>
 
-        <StatCard
-          title="Stock Valuation"
-          value={formatTaka(totalProductValue)}
-          accent="green"
-          icon={<DollarSign size={15} />}
-          hint="Inventory purchase value"
-        />
+        {totalProductValue !== null ? (
+          <StatCard
+            title="Stock Valuation"
+            value={formatTaka(totalProductValue)}
+            accent="green"
+            icon={<DollarSign size={15} />}
+            hint="Inventory purchase value"
+          />
+        ) : null}
       </div>
 
       <Card className="overflow-hidden">
@@ -438,7 +440,7 @@ export default function ProductsPage() {
             onClick={openCreateDrawer}
             variant="primary"
             size="sm"
-            className="bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs shrink-0"
+            className="bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs shrink-0"
           >
             <Plus size={14} />
             Add Product
@@ -508,7 +510,7 @@ export default function ProductsPage() {
 
                       <td className="p-3 text-slate-600 font-medium">{product.category}</td>
                       <td className="p-3 text-right font-medium text-slate-600 tabular-nums">
-                        {formatTaka(product.buy_price)}
+                        {product.buy_price === undefined ? "-" : formatTaka(product.buy_price)}
                       </td>
                       <td className="p-3 text-right font-bold text-slate-900 tabular-nums">
                         {formatTaka(product.sell_price)}
@@ -534,6 +536,15 @@ export default function ProductsPage() {
 
                       <td className="p-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setLabelProduct(product)}
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                            title="Print barcode labels"
+                            aria-label={`Print barcode labels for ${product.name}`}
+                          >
+                            <Barcode size={13} />
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditDrawer(product)}
@@ -611,6 +622,10 @@ export default function ProductsPage() {
         </div>
       </Card>
 
+      {labelProduct ? (
+        <BarcodeLabels key={labelProduct.id} product={labelProduct} onClose={() => setLabelProduct(null)} />
+      ) : null}
+
       <SlideOver
         isOpen={showDrawer}
         onClose={closeDrawer}
@@ -632,8 +647,9 @@ export default function ProductsPage() {
           })}
         >
           <div>
-            <label className="block text-xs font-medium text-slate-700">Product Name *</label>
+            <label htmlFor="products-product-name" className="block text-xs font-medium text-slate-700">Product Name *</label>
             <input
+              id="products-product-name"
               type="text"
               placeholder="e.g., Premium Basmati Rice 5kg"
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
@@ -646,34 +662,45 @@ export default function ProductsPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Category *</label>
-              <select
-                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+              <label htmlFor="products-category" className="block text-xs font-medium text-slate-700">Category *</label>
+              <input
+                id="products-category"
+                type="text"
+                list="product-categories"
+                autoComplete="off"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                 {...form.register("category")}
-              >
+              />
+              <datalist id="product-categories">
                 {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+                  <option key={c} value={c} />
                 ))}
-              </select>
+              </datalist>
+              {form.formState.errors.category?.message ? (
+                <p className="mt-1 text-[11px] text-rose-600">{form.formState.errors.category.message}</p>
+              ) : null}
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Unit of Measurement *</label>
+              <label htmlFor="products-unit-of-measurement" className="block text-xs font-medium text-slate-700">Unit of Measurement *</label>
               <input
+                id="products-unit-of-measurement"
                 type="text"
                 placeholder="pcs / kg / ltr / box"
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                 {...form.register("unit")}
               />
+              {form.formState.errors.unit?.message ? (
+                <p className="mt-1 text-[11px] text-rose-600">{form.formState.errors.unit.message}</p>
+              ) : null}
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">SKU / Barcode</label>
+              <label htmlFor="products-sku-barcode" className="block text-xs font-medium text-slate-700">SKU / Barcode</label>
               <input
+                id="products-sku-barcode"
                 type="text"
                 placeholder="Auto-generated if blank"
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 font-mono"
@@ -682,8 +709,9 @@ export default function ProductsPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Supplier Name</label>
+              <label htmlFor="products-supplier-name" className="block text-xs font-medium text-slate-700">Supplier Name</label>
               <input
+                id="products-supplier-name"
                 type="text"
                 placeholder="e.g., Square Consumer"
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
@@ -694,8 +722,9 @@ export default function ProductsPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Buy / Cost Price (৳) *</label>
+              <label htmlFor="products-buy-cost-price-currency-symbol" className="block text-xs font-medium text-slate-700">Buy / Cost Price ({getRuntimeSiteSettings().currency_symbol}) *</label>
               <input
+                id="products-buy-cost-price-currency-symbol"
                 type="number"
                 step="0.01"
                 min="0"
@@ -703,11 +732,15 @@ export default function ProductsPage() {
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
                 {...form.register("buy_price", { valueAsNumber: true })}
               />
+              {form.formState.errors.buy_price?.message ? (
+                <p className="mt-1 text-[11px] text-rose-600">{form.formState.errors.buy_price.message}</p>
+              ) : null}
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Sell Price (৳) *</label>
+              <label htmlFor="products-sell-price-currency-symbol" className="block text-xs font-medium text-slate-700">Sell Price ({getRuntimeSiteSettings().currency_symbol}) *</label>
               <input
+                id="products-sell-price-currency-symbol"
                 type="number"
                 step="0.01"
                 min="0.01"
@@ -715,37 +748,49 @@ export default function ProductsPage() {
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
                 {...form.register("sell_price", { valueAsNumber: true })}
               />
+              {form.formState.errors.sell_price?.message ? (
+                <p className="mt-1 text-[11px] text-rose-600">{form.formState.errors.sell_price.message}</p>
+              ) : null}
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700">
+              <label htmlFor="products-initial-stock" className="block text-xs font-medium text-slate-700">
                 Initial Stock {isEditMode ? "(Use Stock module)" : "*"}
               </label>
               <input
+                id="products-initial-stock"
                 type="number"
                 min="0"
                 disabled={isEditMode}
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
                 {...form.register("stock", { valueAsNumber: true })}
               />
+              {form.formState.errors.stock?.message ? (
+                <p className="mt-1 text-[11px] text-rose-600">{form.formState.errors.stock.message}</p>
+              ) : null}
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">Min Stock Alert *</label>
+              <label htmlFor="products-min-stock-alert" className="block text-xs font-medium text-slate-700">Min Stock Alert *</label>
               <input
+                id="products-min-stock-alert"
                 type="number"
                 min="0"
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 tabular-nums"
                 {...form.register("min_stock", { valueAsNumber: true })}
               />
+              {form.formState.errors.min_stock?.message ? (
+                <p className="mt-1 text-[11px] text-rose-600">{form.formState.errors.min_stock.message}</p>
+              ) : null}
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Expiry Date (Optional)</label>
+            <label htmlFor="products-expiry-date" className="block text-xs font-medium text-slate-700">Expiry Date (Optional)</label>
             <input
+              id="products-expiry-date"
               type="date"
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
               {...form.register("expiry_date")}
@@ -766,7 +811,7 @@ export default function ProductsPage() {
               type="submit"
               variant="primary"
               size="sm"
-              className="bg-slate-900 hover:bg-slate-800 text-white"
+              className="bg-primary hover:bg-primary-hover text-white"
               disabled={createMutation.isPending || updateMutation.isPending}
               isLoading={createMutation.isPending || updateMutation.isPending}
             >

@@ -1,16 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
-import toast from "react-hot-toast";
-import { LogOut, Plus, ShoppingCart, UserCheck } from "lucide-react";
+import { ShoppingCart, UserCheck } from "lucide-react";
+import { ChangePassword } from "@/components/layout/ChangePassword";
+import { SignOutButton } from "@/components/layout/SignOutButton";
 import { Button } from "@/components/ui/Button";
 import type { AppUser } from "@/types/auth";
 import type { SiteBranding } from "@/lib/server/site-settings";
-
-const lowStockDismissKey = "shoperp.warning.dismiss.low";
-const outOfStockDismissKey = "shoperp.warning.dismiss.out";
 
 const routeTitleMap: Record<string, string> = {
   "/dashboard": "Overview Dashboard",
@@ -30,43 +28,22 @@ const routeTitleMap: Record<string, string> = {
   "/backup": "Database Backup & Restore",
 };
 
-export function Topbar({ user, branding }: { user: AppUser; branding: SiteBranding }) {
-  const router = useRouter();
+export function Topbar({
+  user,
+  branding,
+  canSell,
+}: {
+  user: AppUser;
+  branding: SiteBranding;
+  canSell: boolean;
+}) {
   const pathname = usePathname();
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   const matchedKey = Object.keys(routeTitleMap).find(
     (key) => pathname === key || pathname.startsWith(`${key}/`),
   );
   const pageTitle = matchedKey ? routeTitleMap[matchedKey] : branding.short_name;
-
-  async function handleLogout() {
-    try {
-      setIsLoggingOut(true);
-      const res = await fetch("/api/auth/logout", {
-        method: "POST",
-      });
-
-      if (!res.ok) {
-        throw new Error("Logout failed");
-      }
-
-      try {
-        window.sessionStorage.removeItem(lowStockDismissKey);
-        window.sessionStorage.removeItem(outOfStockDismissKey);
-      } catch {
-        // Ignore storage cleanup failures.
-      }
-
-      toast.success("Successfully logged out");
-      router.replace("/login");
-      router.refresh();
-    } catch {
-      toast.error("Logout failed. Please try again.");
-    } finally {
-      setIsLoggingOut(false);
-    }
-  }
 
   return (
     <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
@@ -80,7 +57,7 @@ export function Topbar({ user, branding }: { user: AppUser; branding: SiteBrandi
 
         {/* Right Actions */}
         <div className="flex items-center gap-2.5">
-          {pathname !== "/pos" ? (
+          {canSell && pathname !== "/pos" ? (
             <Link href="/pos">
               <Button
                 variant="primary"
@@ -94,7 +71,13 @@ export function Topbar({ user, branding }: { user: AppUser; branding: SiteBrandi
           ) : null}
 
           {/* User Session Pill */}
-          <div className="flex items-center gap-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5">
+          <button
+            type="button"
+            onClick={() => setIsChangingPassword(true)}
+            title="Change password"
+            aria-label={`${user.name}: change password`}
+            className="flex items-center gap-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 text-left hover:bg-slate-100"
+          >
             <div className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-600/10 text-blue-700">
               <UserCheck size={13} />
             </div>
@@ -102,22 +85,12 @@ export function Topbar({ user, branding }: { user: AppUser; branding: SiteBrandi
               <p className="text-xs font-semibold text-slate-900">{user.name}</p>
               <p className="text-[10px] uppercase tracking-wide text-slate-500">{user.role}</p>
             </div>
-          </div>
+          </button>
 
-          {/* Logout Button */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleLogout}
-            disabled={isLoggingOut}
-            isLoading={isLoggingOut}
-            className="text-slate-600 hover:bg-rose-50 hover:text-rose-700"
-          >
-            <LogOut size={14} />
-            <span className="hidden md:inline">Sign Out</span>
-          </Button>
+          <SignOutButton />
         </div>
       </div>
+      <ChangePassword isOpen={isChangingPassword} onClose={() => setIsChangingPassword(false)} />
     </header>
   );
 }

@@ -1,8 +1,9 @@
+import { randomUUID } from "crypto";
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { logAudit } from "@/lib/server/audit";
-import { roundMoney } from "@/lib/server/crypto";
+import { roundMoney } from "@/lib/money";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import {
@@ -11,19 +12,23 @@ import {
   completeIdempotentRequest,
   readIdempotencyKey,
 } from "@/lib/server/idempotency";
+import { paymentMethodSchema, positiveMoneySchema, recordPayment } from "@/lib/server/payments";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, parseSaleId, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
 const duePaymentSchema = z.object({
-  amount: z.number().positive("Amount must be greater than 0"),
+  amount: positiveMoneySchema,
+  method: paymentMethodSchema.default("cash"),
+  reference: z.string().trim().max(100).optional().nullable(),
   note: z.string().max(255).optional().nullable(),
 });
 
 interface SaleDueRow extends RowDataPacket {
   id: number;
   customer_id: string | null;
-  customer_phone: string;
+  customer_phone: string | null;
   due: string;
 }
 
@@ -32,24 +37,10 @@ interface CustomerDueRow extends RowDataPacket {
   due: string;
 }
 
-function parseSaleId(input: string) {
-  const saleId = Number(input);
-  if (!Number.isInteger(saleId) || saleId <= 0) {
-    throw new ApiError(400, "Invalid sale id");
-  }
-
-  return saleId;
-}
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
-
 type SaleDuePaymentResponse = {
   sale_id: number;
   customer_id: string;
-  customer_phone: string;
+  customer_phone: string | null;
   amount: number;
   sale_due_before: number;
   sale_due_after: number;
@@ -73,19 +64,10 @@ export async function POST(
     const resolvedParams = await params;
     const saleId = parseSaleId(decodeURIComponent(resolvedParams.saleId));
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = duePaymentSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid due payment payload");
-    }
-
-    const payload = parsed.data;
+    const payload = await readJson(request, duePaymentSchema);
     const idempotencyKey = readIdempotencyKey(request);
     const idempotencyHash = idempotencyKey
-      ? buildIdempotencyHash({ saleId, amount: payload.amount, note: payload.note ?? null })
+      ? buildIdempotencyHash({ saleId, ...payload })
       : null;
 
     const result = await withTransaction<SaleDuePaymentTxResult>(async (conn) => {
@@ -169,12 +151,32 @@ export async function POST(
         [customerDueAfter, customer.id],
       );
 
+      const paymentId = randomUUID();
       await conn.execute(
         `INSERT INTO due_payments (
-          id, sale_id, customer_id, amount, note, created_by, created_at
-        ) VALUES (UUID(), ?, ?, ?, ?, ?, NOW())`,
-        [sale.id, customer.id, paymentAmount, cleanText(payload.note), user.id],
+          id, sale_id, customer_id, amount, method, note, created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [
+          paymentId,
+          sale.id,
+          customer.id,
+          paymentAmount,
+          payload.method,
+          cleanText(payload.note),
+          user.id,
+        ],
       );
+
+      await recordPayment(conn, {
+        kind: "due",
+        sourceId: paymentId,
+        saleId: sale.id,
+        customerId: customer.id,
+        method: payload.method,
+        amount: paymentAmount,
+        reference: payload.reference,
+        userId: user.id,
+      });
 
       await logAudit(
         {

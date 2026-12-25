@@ -1,8 +1,10 @@
-import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { loyaltyPointsFor } from "@/lib/loyalty";
+import { roundMoney } from "@/lib/money";
+import { priceSale } from "@/lib/pricing";
 import { logAudit } from "@/lib/server/audit";
-import { roundMoney } from "@/lib/server/crypto";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import {
@@ -11,34 +13,50 @@ import {
   completeIdempotentRequest,
   readIdempotencyKey,
 } from "@/lib/server/idempotency";
+import {
+  MAX_MONEY,
+  moneySchema,
+  paymentPartSchema,
+  recordPayment,
+  settlePayment,
+} from "@/lib/server/payments";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { getSiteSettingsProfile } from "@/lib/server/site-settings";
+
+const VIP_SPEND_THRESHOLD = 10_000;
 
 const checkoutSchema = z.object({
-  customer_phone: z.string().min(8).max(40),
+  /** Leave the phone out for a walk-in customer who pays in full. */
+  customer_phone: z.string().trim().max(40).optional().nullable()
+    .refine((phone) => !phone || phone.length >= 8, "Phone number must be at least 8 digits"),
   customer_name: z.string().max(191).optional().nullable(),
   customer_address: z.string().max(255).optional().nullable(),
   discount_percent: z.number().min(0).max(100).optional(),
-  discount_amount: z.number().min(0).optional(),
-  paid: z.number().min(0).default(0),
+  discount_amount: moneySchema.optional(),
+  /** Cash handed over. Use payments for anything other than cash. */
+  paid: moneySchema.optional(),
+  payments: z.array(paymentPartSchema).max(10).optional(),
+  /** The bill the cashier sees. The sale stops when a price has changed since. */
+  expected_total: moneySchema.optional(),
   note: z.string().max(1500).optional().nullable(),
   items: z
     .array(
       z.object({
         product_id: z.string().min(10).max(36),
-        quantity: z.number().int().positive(),
+        quantity: z.number().int().positive().max(1_000_000),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(500),
 });
 
 interface CustomerRow extends RowDataPacket {
   id: string;
   name: string | null;
   address: string | null;
-  due: string;
-  loyalty_points: number;
 }
 
 interface ProductRow extends RowDataPacket {
@@ -50,34 +68,26 @@ interface ProductRow extends RowDataPacket {
   is_active: number;
 }
 
-interface SpendRow extends RowDataPacket {
-  total_spent: string;
-}
-
-type PreparedItem = {
-  productId: string;
-  productName: string;
-  quantity: number;
-  buyPrice: number;
-  sellPrice: number;
-  lineTotal: number;
-  quantityBefore: number;
-  quantityAfter: number;
-};
-
 type CheckoutResponse = {
   sale_id: number;
-  customer_id: string;
-  customer_phone: string;
+  customer_id: string | null;
+  customer_phone: string | null;
   subtotal: number;
   discount_percent: number;
   discount_amount: number;
+  vat_percent: number;
+  vat_mode: "inclusive" | "exclusive";
+  vat_amount: number;
+  rounding_amount: number;
   total: number;
   tendered: number;
   paid: number;
   due: number;
   change: number;
   loyalty_earned: number;
+  /** True when the discounted price does not cover what the shop paid for the goods. */
+  below_cost: boolean;
+  payments: Array<{ method: string; amount: number }>;
   items: Array<{
     product_id: string;
     product_name: string;
@@ -87,14 +97,31 @@ type CheckoutResponse = {
   }>;
 };
 
-type CheckoutTxResult = {
-  replayed: boolean;
-  data: CheckoutResponse;
-};
+async function findOrCreateCustomer(
+  conn: PoolConnection,
+  phone: string,
+  name: string | null,
+  address: string | null,
+) {
+  // One statement, so two tills adding the same new customer cannot collide.
+  await conn.execute(
+    `INSERT INTO customers (
+      id, name, phone, address, type, due, loyalty_points, is_active, created_at, updated_at
+    ) VALUES (UUID(), ?, ?, ?, 'Regular', 0, 0, 1, NOW(), NOW())
+    ON DUPLICATE KEY UPDATE
+      name = COALESCE(VALUES(name), name),
+      address = COALESCE(VALUES(address), address),
+      is_active = 1,
+      updated_at = NOW()`,
+    [name, phone, address],
+  );
 
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
+  const [rows] = await conn.query<CustomerRow[]>(
+    `SELECT id, name, address FROM customers WHERE phone = ? LIMIT 1 FOR UPDATE`,
+    [phone],
+  );
+
+  return rows[0];
 }
 
 export async function POST(request: NextRequest) {
@@ -102,296 +129,282 @@ export async function POST(request: NextRequest) {
     const user = await requireUserFromRequest(request);
     await assertPermission(user, "sales", "add");
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = checkoutSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid checkout payload");
-    }
-
-    const payload = parsed.data;
+    const payload = await readJson(request, checkoutSchema);
     const idempotencyKey = readIdempotencyKey(request);
     const idempotencyHash = idempotencyKey ? buildIdempotencyHash(payload) : null;
+    const settings = await getSiteSettingsProfile();
 
-    const result = await withTransaction<CheckoutTxResult>(async (conn) => {
-      if (idempotencyKey && idempotencyHash) {
-        const replay = await beginIdempotentRequest<CheckoutResponse>(conn, {
-          userId: user.id,
-          scope: "sales.checkout",
-          key: idempotencyKey,
-          requestHash: idempotencyHash,
-        });
+    // The same product can be sent on more than one line, for example after two scans.
+    const quantities = new Map<string, number>();
+    for (const item of payload.items) {
+      quantities.set(item.product_id, (quantities.get(item.product_id) ?? 0) + item.quantity);
+    }
 
-        if (replay.replayed) {
-          return {
-            replayed: true,
-            data: replay.response,
-          };
-        }
-      }
+    const result = await withTransaction<{ replayed: boolean; data: CheckoutResponse }>(
+      async (conn) => {
+        if (idempotencyKey && idempotencyHash) {
+          const replay = await beginIdempotentRequest<CheckoutResponse>(conn, {
+            userId: user.id,
+            scope: "sales.checkout",
+            key: idempotencyKey,
+            requestHash: idempotencyHash,
+          });
 
-      const customerPhone = payload.customer_phone.trim();
-      let customerNameSnapshot = cleanText(payload.customer_name);
-      let customerAddressSnapshot = cleanText(payload.customer_address);
-      let customerId: string;
-
-      const [customerRows] = await conn.query<CustomerRow[]>(
-        `SELECT id, name, address, due, loyalty_points
-         FROM customers
-         WHERE phone = ?
-         LIMIT 1
-         FOR UPDATE`,
-        [customerPhone],
-      );
-
-      const existingCustomer = customerRows[0];
-
-      if (existingCustomer) {
-        customerId = existingCustomer.id;
-
-        customerNameSnapshot = customerNameSnapshot ?? existingCustomer.name;
-        customerAddressSnapshot = customerAddressSnapshot ?? existingCustomer.address;
-
-        await conn.execute(
-          `UPDATE customers
-           SET name = ?, address = ?, updated_at = NOW()
-           WHERE id = ?`,
-          [customerNameSnapshot, customerAddressSnapshot, customerId],
-        );
-      } else {
-        await conn.execute(
-          `INSERT INTO customers (
-            id, name, phone, address, type, due, loyalty_points, is_active, created_at, updated_at
-          ) VALUES (UUID(), ?, ?, ?, 'Regular', 0, 0, 1, NOW(), NOW())`,
-          [customerNameSnapshot, customerPhone, customerAddressSnapshot],
-        );
-
-        const [newCustomerRows] = await conn.query<CustomerRow[]>(
-          `SELECT id, name, address, due, loyalty_points
-           FROM customers
-           WHERE phone = ?
-           LIMIT 1`,
-          [customerPhone],
-        );
-
-        if (!newCustomerRows[0]) {
-          throw new ApiError(500, "Failed to create customer");
+          if (replay.replayed) {
+            return { replayed: true, data: replay.response };
+          }
         }
 
-        customerId = newCustomerRows[0].id;
-        customerNameSnapshot = customerNameSnapshot ?? newCustomerRows[0].name;
-        customerAddressSnapshot = customerAddressSnapshot ?? newCustomerRows[0].address;
-      }
+        const customerPhone = cleanText(payload.customer_phone);
+        const customer = customerPhone
+          ? await findOrCreateCustomer(
+              conn,
+              customerPhone,
+              cleanText(payload.customer_name),
+              cleanText(payload.customer_address),
+            )
+          : null;
+        const customerId = customer?.id ?? null;
 
-      const preparedItems: PreparedItem[] = [];
-      let subtotal = 0;
-
-      for (const item of payload.items) {
+        // Every checkout locks products in the same order, so two tills selling the
+        // same goods wait for each other instead of blocking each other.
+        const productIds = [...quantities.keys()].sort();
         const [productRows] = await conn.query<ProductRow[]>(
           `SELECT id, name, buy_price, sell_price, stock, is_active
            FROM products
-           WHERE id = ?
-           LIMIT 1
+           WHERE id IN (?)
+           ORDER BY id
            FOR UPDATE`,
-          [item.product_id],
+          [productIds],
         );
+        const productById = new Map(productRows.map((row) => [row.id, row]));
 
-        const product = productRows[0];
+        const lines = [...quantities].map(([productId, quantity]) => {
+          const product = productById.get(productId);
+          if (!product || product.is_active !== 1) {
+            throw new ApiError(404, `Product ${productId} not found`);
+          }
 
-        if (!product || product.is_active !== 1) {
-          throw new ApiError(404, `Product ${item.product_id} not found`);
-        }
+          if (product.stock < quantity) {
+            throw new ApiError(
+              400,
+              `Insufficient stock for ${product.name}: ${product.stock} left, ${quantity} in the cart`,
+            );
+          }
 
-        if (product.stock < item.quantity) {
-          throw new ApiError(400, `Insufficient stock for ${product.name}`);
-        }
-
-        const sellPrice = Number(product.sell_price);
-        const buyPrice = Number(product.buy_price);
-        const lineTotal = roundMoney(sellPrice * item.quantity);
-        const quantityAfter = product.stock - item.quantity;
-
-        preparedItems.push({
-          productId: product.id,
-          productName: product.name,
-          quantity: item.quantity,
-          buyPrice,
-          sellPrice,
-          lineTotal,
-          quantityBefore: product.stock,
-          quantityAfter,
+          return {
+            product,
+            quantity,
+            buyPrice: Number(product.buy_price),
+            sellPrice: Number(product.sell_price),
+          };
         });
 
-        subtotal = roundMoney(subtotal + lineTotal);
-      }
+        const price = priceSale({
+          lines: lines.map((line) => ({ unitPrice: line.sellPrice, quantity: line.quantity })),
+          discountPercent: payload.discount_percent,
+          discountAmount: payload.discount_amount,
+          vatPercent: settings.vat_percent,
+          vatMode: settings.vat_mode,
+          roundTotal: settings.is_pos_rounding_enabled,
+        });
 
-      const discountPercentInput = payload.discount_percent ?? 0;
-      const discountAmountInput =
-        payload.discount_amount !== undefined
-          ? roundMoney(payload.discount_amount)
-          : roundMoney((subtotal * discountPercentInput) / 100);
+        if (price.total > MAX_MONEY || price.subtotal > MAX_MONEY) {
+          throw new ApiError(422, "The bill is too large for one sale");
+        }
 
-      const discountAmount = roundMoney(Math.min(Math.max(discountAmountInput, 0), subtotal));
-      const discountPercent = subtotal > 0 ? roundMoney((discountAmount / subtotal) * 100) : 0;
-      const total = roundMoney(Math.max(subtotal - discountAmount, 0));
-      const tendered = roundMoney(payload.paid ?? 0);
-      const paid = roundMoney(Math.min(tendered, total));
-      const due = roundMoney(Math.max(total - paid, 0));
-      const change = roundMoney(Math.max(tendered - total, 0));
+        if (payload.expected_total !== undefined && payload.expected_total !== price.total) {
+          throw new ApiError(
+            409,
+            `The bill changed to ${price.total.toFixed(2)} because a price or setting was updated. Check it and try again`,
+          );
+        }
 
-      const [saleResult] = await conn.execute<ResultSetHeader>(
-        `INSERT INTO sales (
-          customer_id, customer_name, customer_phone, customer_address,
-          subtotal, discount_percent, total, tendered, paid, due, note,
-          created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [
-          customerId,
-          customerNameSnapshot,
-          customerPhone,
-          customerAddressSnapshot,
-          subtotal,
-          discountPercent,
-          total,
-          tendered,
-          paid,
-          due,
-          cleanText(payload.note),
-          user.id,
-        ],
-      );
+        const discountLimit = settings.staff_max_discount_percent;
+        if (
+          user.role !== "admin" &&
+          price.discountAmount > roundMoney((price.subtotal * discountLimit) / 100)
+        ) {
+          throw new ApiError(403, `Staff can give a discount of up to ${discountLimit}%. Ask an admin`);
+        }
 
-      const saleId = saleResult.insertId;
-
-      for (const item of preparedItems) {
-        await conn.execute(
-          `INSERT INTO sale_items (
-            id, sale_id, product_id, product_name,
-            quantity, buy_price, sell_price, total, created_at
-          ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, NOW())`,
-          [
-            saleId,
-            item.productId,
-            item.productName,
-            item.quantity,
-            item.buyPrice,
-            item.sellPrice,
-            item.lineTotal,
-          ],
+        const payment = settlePayment(
+          payload.payments ??
+            (payload.paid ? [{ method: "cash", amount: payload.paid, reference: null }] : []),
+          price.total,
         );
 
-        await conn.execute(
-          `UPDATE products
-           SET stock = ?, updated_at = NOW()
-           WHERE id = ?`,
-          [item.quantityAfter, item.productId],
-        );
+        if (payment.due > 0 && !customerId) {
+          throw new ApiError(422, "Add the customer's phone number to sell on due");
+        }
 
-        await conn.execute(
-          `INSERT INTO stock_history (
-            id, product_id, product_name, change_type,
-            quantity_change, quantity_before, quantity_after,
-            note, created_by, created_at
-          ) VALUES (UUID(), ?, ?, 'sale', ?, ?, ?, ?, ?, NOW())`,
+        const [saleResult] = await conn.execute<ResultSetHeader>(
+          `INSERT INTO sales (
+            customer_id, customer_name, customer_phone, customer_address,
+            subtotal, discount_percent, discount_amount,
+            vat_mode, vat_percent, vat_amount, rounding_amount,
+            total, original_total, tendered, paid, due, note,
+            created_by, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
           [
-            item.productId,
-            item.productName,
-            -item.quantity,
-            item.quantityBefore,
-            item.quantityAfter,
-            `Sale #${saleId}`,
+            customerId,
+            customer?.name ?? cleanText(payload.customer_name),
+            customerPhone,
+            customer?.address ?? cleanText(payload.customer_address),
+            price.subtotal,
+            price.discountPercent,
+            price.discountAmount,
+            settings.vat_mode,
+            settings.vat_percent,
+            price.vatAmount,
+            price.roundingAmount,
+            price.total,
+            price.total,
+            payment.tendered,
+            payment.paid,
+            payment.due,
+            cleanText(payload.note),
             user.id,
           ],
         );
-      }
 
-      if (due > 0) {
-        await conn.execute(
-          `UPDATE customers
-           SET due = due + ?, updated_at = NOW()
-           WHERE id = ?`,
-          [due, customerId],
+        const saleId = saleResult.insertId;
+
+        for (const [index, line] of lines.entries()) {
+          const stockAfter = line.product.stock - line.quantity;
+
+          await conn.execute(
+            `INSERT INTO sale_items (
+              id, sale_id, product_id, product_name,
+              quantity, original_quantity, buy_price, sell_price, total, net_total, created_at
+            ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+            [
+              saleId,
+              line.product.id,
+              line.product.name,
+              line.quantity,
+              line.quantity,
+              line.buyPrice,
+              line.sellPrice,
+              roundMoney(line.sellPrice * line.quantity),
+              price.lineNets[index],
+            ],
+          );
+
+          await conn.execute(`UPDATE products SET stock = ?, updated_at = NOW() WHERE id = ?`, [
+            stockAfter,
+            line.product.id,
+          ]);
+
+          await conn.execute(
+            `INSERT INTO stock_history (
+              id, product_id, product_name, change_type,
+              quantity_change, quantity_before, quantity_after,
+              note, created_by, created_at
+            ) VALUES (UUID(), ?, ?, 'sale', ?, ?, ?, ?, ?, NOW())`,
+            [
+              line.product.id,
+              line.product.name,
+              -line.quantity,
+              line.product.stock,
+              stockAfter,
+              `Sale #${saleId}`,
+              user.id,
+            ],
+          );
+        }
+
+        for (const part of payment.kept) {
+          await recordPayment(conn, {
+            kind: "sale",
+            sourceId: String(saleId),
+            saleId,
+            customerId,
+            method: part.method,
+            amount: part.amount,
+            reference: part.reference,
+            userId: user.id,
+          });
+        }
+
+        const loyaltyEarned = customerId ? loyaltyPointsFor(price.total) : 0;
+        if (customerId) {
+          await conn.execute(
+            `UPDATE customers
+             SET due = due + ?, loyalty_points = loyalty_points + ?, updated_at = NOW()
+             WHERE id = ?`,
+            [payment.due, loyaltyEarned, customerId],
+          );
+
+          // Only a regular customer moves up. Wholesale is a choice the shop made.
+          await conn.execute(
+            `UPDATE customers
+             SET type = 'VIP'
+             WHERE id = ? AND type = 'Regular'
+               AND (SELECT COALESCE(SUM(total), 0) FROM sales WHERE customer_id = ?) > ?`,
+            [customerId, customerId, VIP_SPEND_THRESHOLD],
+          );
+        }
+
+        const cost = roundMoney(
+          lines.reduce((sum, line) => sum + line.buyPrice * line.quantity, 0),
         );
-      }
+        const belowCost = roundMoney(price.total - price.vatAmount) < cost;
 
-      const loyaltyEarned = Math.floor(total / 50);
-      if (loyaltyEarned > 0) {
-        await conn.execute(
-          `UPDATE customers
-           SET loyalty_points = loyalty_points + ?, updated_at = NOW()
-           WHERE id = ?`,
-          [loyaltyEarned, customerId],
+        await logAudit(
+          {
+            action: "Sale Created",
+            tableName: "sales",
+            recordId: String(saleId),
+            detail: `Sale #${saleId} created with total ${price.total.toFixed(2)}, discount ${price.discountAmount.toFixed(2)} and ${lines.length} items${belowCost ? " (below cost)" : ""}`,
+            userId: user.id,
+            userEmail: user.email,
+          },
+          request,
+          conn,
         );
-      }
 
-      const [spendRows] = await conn.query<SpendRow[]>(
-        `SELECT COALESCE(SUM(total), 0) AS total_spent
-         FROM sales
-         WHERE customer_id = ?`,
-        [customerId],
-      );
+        const data: CheckoutResponse = {
+          sale_id: saleId,
+          customer_id: customerId,
+          customer_phone: customerPhone,
+          subtotal: price.subtotal,
+          discount_percent: price.discountPercent,
+          discount_amount: price.discountAmount,
+          vat_percent: settings.vat_percent,
+          vat_mode: settings.vat_mode,
+          vat_amount: price.vatAmount,
+          rounding_amount: price.roundingAmount,
+          total: price.total,
+          tendered: payment.tendered,
+          paid: payment.paid,
+          due: payment.due,
+          change: payment.change,
+          loyalty_earned: loyaltyEarned,
+          below_cost: belowCost,
+          payments: payment.kept.map(({ method, amount }) => ({ method, amount })),
+          items: lines.map((line) => ({
+            product_id: line.product.id,
+            product_name: line.product.name,
+            quantity: line.quantity,
+            sell_price: line.sellPrice,
+            total: roundMoney(line.sellPrice * line.quantity),
+          })),
+        };
 
-      if (Number(spendRows[0]?.total_spent ?? 0) > 10000) {
-        await conn.execute(
-          `UPDATE customers
-           SET type = 'VIP', updated_at = NOW()
-           WHERE id = ?`,
-          [customerId],
-        );
-      }
+        if (idempotencyKey && idempotencyHash) {
+          await completeIdempotentRequest(conn, {
+            userId: user.id,
+            scope: "sales.checkout",
+            key: idempotencyKey,
+            requestHash: idempotencyHash,
+            response: data,
+          });
+        }
 
-      await logAudit(
-        {
-          action: "Sale Created",
-          tableName: "sales",
-          recordId: String(saleId),
-          detail: `Sale #${saleId} created with total ${total.toFixed(2)} and ${preparedItems.length} items`,
-          userId: user.id,
-          userEmail: user.email,
-        },
-        request,
-        conn,
-      );
-
-      const responsePayload: CheckoutResponse = {
-        sale_id: saleId,
-        customer_id: customerId,
-        customer_phone: customerPhone,
-        subtotal,
-        discount_percent: discountPercent,
-        discount_amount: discountAmount,
-        total,
-        tendered,
-        paid,
-        due,
-        change,
-        loyalty_earned: loyaltyEarned,
-        items: preparedItems.map((item) => ({
-          product_id: item.productId,
-          product_name: item.productName,
-          quantity: item.quantity,
-          sell_price: item.sellPrice,
-          total: item.lineTotal,
-        })),
-      };
-
-      if (idempotencyKey && idempotencyHash) {
-        await completeIdempotentRequest(conn, {
-          userId: user.id,
-          scope: "sales.checkout",
-          key: idempotencyKey,
-          requestHash: idempotencyHash,
-          response: responsePayload,
-        });
-      }
-
-      return {
-        replayed: false,
-        data: responsePayload,
-      };
-    });
+        return { replayed: false, data };
+      },
+    );
 
     return jsonOk(result.data, result.replayed ? 200 : 201);
   } catch (error) {
