@@ -77,7 +77,7 @@ async function run() {
 
   try {
     await waitUntilReady(url);
-    const files = ["sales", "accounts", "backup", "migration"].map((name) => `tests/integration/${name}.test.ts`);
+    const files = ["sales", "shop", "accounts", "backup", "migration"].map((name) => `tests/integration/${name}.test.ts`);
     const result = spawnSync(binary("tsx"), ["--test", "--test-concurrency=1", "--test-reporter=spec", ...files], {
       stdio: "inherit",
       env: { ...process.env, TEST_BASE_URL: url },

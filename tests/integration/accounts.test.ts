@@ -21,7 +21,7 @@ async function addStaff() {
 async function allowStaff(modules: Record<string, string[]>) {
   const actions = ["view", "add", "edit", "delete"];
   await admin.ok("PUT", "/api/permissions", {
-    permissions: ["dashboard", "products", "customers", "sales", "reports", "analytics", "expenses", "audit", "stock"].map(
+    permissions: ["dashboard", "products", "customers", "sales", "reports", "analytics", "expenses", "audit", "stock", "suppliers", "shifts"].map(
       (module_key) => ({
         module_key,
         ...Object.fromEntries(actions.map((action) => [`can_${action}`, modules[module_key]?.includes(action) ?? false])),
