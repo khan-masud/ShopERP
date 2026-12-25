@@ -64,6 +64,9 @@ export function settlePayment(parts: PaymentPart[], total: number) {
 type PaymentEntry = {
   kind: "sale" | "due" | "refund";
   sourceId: string;
+  branchId: string;
+  /** The open shift of the person who takes or gives the money. */
+  shiftId: number | null;
   saleId: number | null;
   customerId: string | null;
   method: PaymentMethod;
@@ -71,22 +74,27 @@ type PaymentEntry = {
   amount: number;
   reference?: string | null;
   userId: string;
+  /** When it happened, if that was before now. */
+  at?: Date;
 };
 
 export async function recordPayment(conn: PoolConnection, entry: PaymentEntry) {
   await conn.execute(
     `INSERT INTO payment_entries (
-      id, kind, source_id, sale_id, customer_id, method, amount, reference, created_by, created_at
-    ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      id, kind, source_id, branch_id, shift_id, sale_id, customer_id, method, amount, reference, created_by, created_at
+    ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       entry.kind,
       entry.sourceId,
+      entry.branchId,
+      entry.shiftId,
       entry.saleId,
       entry.customerId,
       entry.method,
       entry.amount,
       entry.reference ?? null,
       entry.userId,
+      entry.at ?? new Date(),
     ],
   );
 }

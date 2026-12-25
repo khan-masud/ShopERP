@@ -1,7 +1,11 @@
 import fs from "fs/promises";
 import path from "path";
 import type { Connection, RowDataPacket } from "mysql2/promise";
-import { ledgerBackfillStatements, legacyTimesToUtcStatements } from "@/lib/server/schema/backfill";
+import {
+  branchBackfillStatements,
+  ledgerBackfillStatements,
+  legacyTimesToUtcStatements,
+} from "@/lib/server/schema/backfill";
 
 interface MigrationRow extends RowDataPacket {
   name: string;
@@ -35,6 +39,10 @@ async function loadMigrations(root: string): Promise<Migration[]> {
     { name: "001_init", script: await read("001_init.sql") },
     { name: "002_utc_times", transaction: legacyTimesToUtcStatements },
     { name: "003_sales_ledger", steps: split(await read("003_sales_ledger.sql")) },
+    {
+      name: "004_branches_suppliers_shifts",
+      steps: split(await read("004_branches_suppliers_shifts.sql")),
+    },
   ];
 }
 
@@ -101,7 +109,7 @@ export async function migrateDatabase(
     }
 
     await runInTransaction(conn, async () => {
-      for (const statement of ledgerBackfillStatements) {
+      for (const statement of [...ledgerBackfillStatements, ...branchBackfillStatements]) {
         await conn.query(statement);
       }
     });

@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -208,6 +209,7 @@ async function fetchAuthMe() {
 }
 
 export default function CustomersPage() {
+  const t = useT();
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
@@ -322,7 +324,7 @@ export default function CustomersPage() {
       }
     },
     onSuccess: async () => {
-      toast.success("Due payment collected successfully");
+      toast.success(t("Due payment collected successfully"));
       requestKeys.clear();
       setAmount("");
       setSaleId("");
@@ -333,7 +335,7 @@ export default function CustomersPage() {
         queryClient.invalidateQueries({ queryKey: ["customer-history", activePhone] }),
       ]);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   const updateCustomerMutation = useMutation({
@@ -354,14 +356,14 @@ export default function CustomersPage() {
       const updatedPhone = data.customer.phone;
       setSelectedPhone(updatedPhone);
       setIsEditModalOpen(false);
-      toast.success("Customer profile updated successfully");
+      toast.success(t("Customer profile updated successfully"));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
         queryClient.invalidateQueries({ queryKey: ["customer-history", activePhone] }),
         queryClient.invalidateQueries({ queryKey: ["customer-history", updatedPhone] }),
       ]);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   const createCustomerMutation = useMutation({
@@ -388,10 +390,10 @@ export default function CustomersPage() {
         note: "",
         type: "Regular",
       });
-      toast.success("Customer created successfully");
+      toast.success(t("Customer created successfully"));
       await queryClient.invalidateQueries({ queryKey: ["customers"] });
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   function handleOpenEditModal() {
@@ -411,18 +413,18 @@ export default function CustomersPage() {
       {/* Top Stat Cards */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Total Customers"
+          title={t("Total Customers")}
           value={String(customersStats.total_customers)}
           accent="slate"
           icon={<Users size={15} />}
-          hint="Registered customer base"
+          hint={t("Registered customer base")}
         />
         <StatCard
-          title="Regular Accounts"
+          title={t("Regular Accounts")}
           value={String(customersStats.total_regular_customers)}
           accent="blue"
           icon={<User size={15} />}
-          hint="Active regular shoppers"
+          hint={t("Active regular shoppers")}
         />
         <button
           type="button"
@@ -433,19 +435,19 @@ export default function CustomersPage() {
           className="block w-full cursor-pointer text-left"
         >
           <StatCard
-            title="Due Accounts"
+            title={t("Due Accounts")}
             value={String(customersStats.customers_with_due)}
             accent={customersStats.customers_with_due > 0 ? "orange" : "slate"}
             icon={<CreditCard size={15} />}
-            hint={dueOnly ? "Filter active (Showing due)" : "Click to view due accounts"}
+            hint={dueOnly ? t("Filter active (Showing due)") : t("Click to view due accounts")}
           />
         </button>
         <StatCard
-          title="30-Day Orders"
+          title={t("30-Day Orders")}
           value={String(customersStats.total_sell_30d)}
           accent="green"
           icon={<Receipt size={15} />}
-          hint="Invoices in last 30 days"
+          hint={t("Invoices in last 30 days")}
         />
       </div>
 
@@ -458,9 +460,9 @@ export default function CustomersPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-                    Customer Directory
+                    {t("Customer Directory")}
                   </h3>
-                  <p className="text-[11px] text-slate-500">Search and manage client profiles</p>
+                  <p className="text-[11px] text-slate-500">{t("Search and manage client profiles")}</p>
                 </div>
                 {canAddCustomer ? (
                   <Button
@@ -469,7 +471,7 @@ export default function CustomersPage() {
                     className="inline-flex items-center gap-1 bg-primary hover:bg-primary-hover text-white font-medium shadow-xs"
                   >
                     <Plus size={12} />
-                    Add Customer
+                    {t("Add Customer")}
                   </Button>
                 ) : null}
               </div>
@@ -478,7 +480,7 @@ export default function CustomersPage() {
                 <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Filter by name or phone..."
+                  placeholder={t("Filter by name or phone...")}
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
@@ -490,12 +492,12 @@ export default function CustomersPage() {
 
               {dueOnly ? (
                 <div className="flex items-center justify-between bg-amber-50/80 px-2.5 py-1.5 rounded-lg border border-amber-200/80">
-                  <span className="text-[11px] font-semibold text-amber-800">Showing only accounts with due</span>
+                  <span className="text-[11px] font-semibold text-amber-800">{t("Showing only accounts with due")}</span>
                   <button
                     onClick={() => setDueOnly(false)}
                     className="text-[10px] font-bold uppercase text-amber-900 hover:underline"
                   >
-                    Clear Filter
+                    {t("Clear Filter")}
                   </button>
                 </div>
               ) : null}
@@ -505,22 +507,22 @@ export default function CustomersPage() {
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                   <tr>
-                    <th className="p-3 text-left">Customer</th>
-                    <th className="p-3 text-left">Type</th>
-                    <th className="p-3 text-right">Due Balance</th>
+                    <th className="p-3 text-left">{t("Customer")}</th>
+                    <th className="p-3 text-left">{t("Type")}</th>
+                    <th className="p-3 text-right">{t("Due Balance")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {customersLoading ? (
                     <tr>
                       <td colSpan={3} className="p-8 text-center text-slate-400">
-                        Loading directory...
+                        {t("Loading directory...")}
                       </td>
                     </tr>
                   ) : customers.length === 0 ? (
                     <tr>
                       <td colSpan={3} className="p-8 text-center text-slate-400">
-                        No customers matched criteria.
+                        {t("No customers matched criteria.")}
                       </td>
                     </tr>
                   ) : (
@@ -538,21 +540,21 @@ export default function CustomersPage() {
                         >
                           <td className="p-3">
                             <button type="button" className="font-semibold text-slate-900 hover:underline">
-                              {c.name || "No name"}
+                              {c.name || t("No name")}
                             </button>
                             <p className="font-mono text-[11px] text-slate-500">{c.phone}</p>
                           </td>
                           <td className="p-3">
                             {c.type === "VIP" ? (
                               <Badge variant="purple" size="sm">
-                                VIP
+                                {t("VIP")}
                               </Badge>
                             ) : c.type === "Wholesale" ? (
                               <Badge variant="info" size="sm">
-                                Wholesale
+                                {t("Wholesale")}
                               </Badge>
                             ) : (
-                              <span className="text-slate-500 text-[11px]">Regular</span>
+                              <span className="text-slate-500 text-[11px]">{t("Regular")}</span>
                             )}
                           </td>
                           <td className="p-3 text-right">
@@ -574,11 +576,11 @@ export default function CustomersPage() {
 
             {/* Pagination */}
             <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
-              <span>{customersPagination.total_count} total</span>
+              <span>{t("{totalCount} total", { totalCount: customersPagination.total_count })}</span>
               <div className="flex items-center gap-1">
                 <Button
                   size="xs"
-                  aria-label="Previous page"
+                  aria-label={t("Previous page")}
                   variant="secondary"
                   onClick={() => setPage((p) => Math.max(p - 1, 1))}
                   disabled={page <= 1}
@@ -590,7 +592,7 @@ export default function CustomersPage() {
                 </span>
                 <Button
                   size="xs"
-                  aria-label="Next page"
+                  aria-label={t("Next page")}
                   variant="secondary"
                   onClick={() => setPage((p) => Math.min(p + 1, customersPagination.total_pages))}
                   disabled={page >= customersPagination.total_pages}
@@ -606,7 +608,7 @@ export default function CustomersPage() {
         <section className="space-y-4 xl:col-span-7">
           {!history ? (
             <Card className="p-12 text-center text-slate-400 text-xs">
-              Select a customer from the left directory to view transaction ledger and collect dues.
+              {t("Select a customer from the left directory to view transaction ledger and collect dues.")}
             </Card>
           ) : (
             <>
@@ -616,19 +618,19 @@ export default function CustomersPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className="text-base font-bold text-slate-900">
-                        {history.customer.name || "No name"}
+                        {history.customer.name || t("No name")}
                       </h3>
                       {history.customer.type === "VIP" ? (
                         <Badge variant="purple" size="sm">
-                          VIP Customer
+                          {t("VIP Customer")}
                         </Badge>
                       ) : history.customer.type === "Wholesale" ? (
                         <Badge variant="info" size="sm">
-                          Wholesale
+                          {t("Wholesale")}
                         </Badge>
                       ) : (
                         <Badge variant="slate" size="sm">
-                          Regular
+                          {t("Regular")}
                         </Badge>
                       )}
 
@@ -640,7 +642,7 @@ export default function CustomersPage() {
                           className="ml-1 inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900"
                         >
                           <Pencil size={11} />
-                          Edit Profile
+                          {t("Edit Profile")}
                         </Button>
                       ) : null}
                     </div>
@@ -655,14 +657,14 @@ export default function CustomersPage() {
 
                     {history.customer.note ? (
                       <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200/60 rounded px-2 py-1 mt-2">
-                        <span className="font-semibold text-slate-700">Note:</span> {history.customer.note}
+                        <span className="font-semibold text-slate-700">{t("Note:")}</span> {history.customer.note}
                       </p>
                     ) : null}
                   </div>
 
                   <div className="text-right">
                     <p className="text-[10px] uppercase font-semibold text-slate-400 tracking-wider">
-                      Outstanding Due
+                      {t("Outstanding Due")}
                     </p>
                     <p
                       className={`text-lg font-extrabold tabular-nums ${
@@ -677,19 +679,19 @@ export default function CustomersPage() {
                 {/* KPI Metrics */}
                 <div className="mt-3 grid grid-cols-3 gap-2">
                   <div className="rounded-lg bg-slate-50 p-2.5 text-center">
-                    <p className="text-[10px] uppercase font-semibold text-slate-400">Total Spent</p>
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">{t("Total Spent")}</p>
                     <p className="font-bold text-slate-900 tabular-nums text-xs mt-0.5">
                       {formatTaka(history.summary.total_sales)}
                     </p>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5 text-center">
-                    <p className="text-[10px] uppercase font-semibold text-slate-400">Due Recovered</p>
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">{t("Due Recovered")}</p>
                     <p className="font-bold text-emerald-600 tabular-nums text-xs mt-0.5">
                       {formatTaka(history.summary.total_due_paid)}
                     </p>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5 text-center">
-                    <p className="text-[10px] uppercase font-semibold text-slate-400">Loyalty Points</p>
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">{t("Loyalty Points")}</p>
                     <p className="font-bold text-slate-900 tabular-nums text-xs mt-0.5">
                       {history.customer.loyalty_points}
                     </p>
@@ -701,12 +703,12 @@ export default function CustomersPage() {
               {canEditCustomer && Number(history.customer.due) > 0 ? (
                 <Card className="p-4 border-amber-200/80 bg-amber-50/30">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
-                    Collect Due Payment
+                    {t("Collect Due Payment")}
                   </h4>
 
                   <div className="mt-3 grid gap-3 sm:grid-cols-12">
                     <div className="sm:col-span-4">
-                      <label htmlFor="customers-amount-currency-symbol" className="block text-xs font-medium text-slate-700">Amount ({getRuntimeSiteSettings().currency_symbol}) *</label>
+                      <label htmlFor="customers-amount-currency-symbol" className="block text-xs font-medium text-slate-700">{t("Amount ({currencySymbol}) *", { currencySymbol: getRuntimeSiteSettings().currency_symbol })}</label>
                       <input
                         id="customers-amount-currency-symbol"
                         type="number"
@@ -721,7 +723,7 @@ export default function CustomersPage() {
 
                     <div className="sm:col-span-5">
                       <label htmlFor="customers-apply-to-sale" className="block text-xs font-medium text-slate-700">
-                        Apply To Sale
+                        {t("Apply To Sale")}
                       </label>
                       <select
                         id="customers-apply-to-sale"
@@ -729,10 +731,10 @@ export default function CustomersPage() {
                         onChange={(e) => setSaleId(e.target.value)}
                         className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
                       >
-                        <option value="">Auto-allocate (Oldest first)</option>
+                        <option value="">{t("Auto-allocate (Oldest first)")}</option>
                         {history.outstanding_sales.map((s) => (
                           <option key={s.id} value={s.id}>
-                            Invoice #{s.id} - Due {formatTaka(s.due)}
+                            {t("Invoice #{id} - Due {amount}", { id: s.id, amount: formatTaka(s.due) })}
                           </option>
                         ))}
                       </select>
@@ -740,33 +742,33 @@ export default function CustomersPage() {
 
                     <div className="sm:col-span-3">
                       <label htmlFor="customer-due-method" className="mb-1 block text-xs font-medium text-slate-700">
-                        Method
+                        {t("Method")}
                       </label>
                       <PaymentMethodSelect id="customer-due-method" value={method} onChange={setMethod} />
                     </div>
 
                     <div className="sm:col-span-5">
-                      <label htmlFor="customers-note" className="block text-xs font-medium text-slate-700">Note</label>
+                      <label htmlFor="customers-note" className="block text-xs font-medium text-slate-700">{t("Note")}</label>
                       <input
                         id="customers-note"
                         type="text"
                         maxLength={255}
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
-                        placeholder="Optional"
+                        placeholder={t("Optional")}
                         className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
                       />
                     </div>
 
                     <div className="sm:col-span-4">
-                      <label htmlFor="customers-transaction-number" className="block text-xs font-medium text-slate-700">Transaction number</label>
+                      <label htmlFor="customers-transaction-number" className="block text-xs font-medium text-slate-700">{t("Transaction number")}</label>
                       <input
                         id="customers-transaction-number"
                         type="text"
                         maxLength={100}
                         value={reference}
                         onChange={(e) => setReference(e.target.value)}
-                        placeholder="Optional"
+                        placeholder={t("Optional")}
                         className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
                       />
                     </div>
@@ -779,7 +781,7 @@ export default function CustomersPage() {
                         size="sm"
                         className="h-9 w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs"
                       >
-                        Collect Due
+                        {t("Collect Due")}
                       </Button>
                     </div>
                   </div>
@@ -790,7 +792,7 @@ export default function CustomersPage() {
               <Card className="overflow-hidden">
                 <div className="border-b border-slate-100 p-3">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Purchase Order History
+                    {t("Purchase Order History")}
                   </h4>
                 </div>
 
@@ -798,18 +800,18 @@ export default function CustomersPage() {
                   <table className="min-w-full text-xs">
                     <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500 border-b border-slate-100">
                       <tr>
-                        <th className="p-2.5 text-left">Invoice</th>
-                        <th className="p-2.5 text-right">Total</th>
-                        <th className="p-2.5 text-right">Paid</th>
-                        <th className="p-2.5 text-right">Due</th>
-                        <th className="p-2.5 text-right">Date</th>
+                        <th className="p-2.5 text-left">{t("Invoice")}</th>
+                        <th className="p-2.5 text-right">{t("Total")}</th>
+                        <th className="p-2.5 text-right">{t("Paid")}</th>
+                        <th className="p-2.5 text-right">{t("Due")}</th>
+                        <th className="p-2.5 text-right">{t("Date")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {history.sales.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="p-6 text-center text-slate-400">
-                            No purchases recorded.
+                            {t("No purchases recorded.")}
                           </td>
                         </tr>
                       ) : (
@@ -849,7 +851,7 @@ export default function CustomersPage() {
                 <Card className="overflow-hidden">
                   <div className="border-b border-slate-100 p-3">
                     <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                      Due Recovery Records
+                      {t("Due Recovery Records")}
                     </h4>
                   </div>
 
@@ -857,24 +859,24 @@ export default function CustomersPage() {
                     <table className="min-w-full text-xs">
                       <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500 border-b border-slate-100">
                         <tr>
-                          <th className="p-2.5 text-left">Invoice Ref</th>
-                          <th className="p-2.5 text-right">Amount Paid</th>
-                          <th className="p-2.5 text-left">Method</th>
-                          <th className="p-2.5 text-left">Collected By</th>
-                          <th className="p-2.5 text-right">Date</th>
+                          <th className="p-2.5 text-left">{t("Invoice Ref")}</th>
+                          <th className="p-2.5 text-right">{t("Amount Paid")}</th>
+                          <th className="p-2.5 text-left">{t("Method")}</th>
+                          <th className="p-2.5 text-left">{t("Collected By")}</th>
+                          <th className="p-2.5 text-right">{t("Date")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {history.due_payments.map((p) => (
                           <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
                             <td className="p-2.5 font-medium text-slate-700">
-                              {p.sale_id ? `#${p.sale_id}` : "Account Credit"}
+                              {p.sale_id ? `#${p.sale_id}` : t("Account Credit")}
                             </td>
                             <td className="p-2.5 text-right font-bold text-emerald-600 tabular-nums">
                               +{formatTaka(p.amount)}
                             </td>
-                            <td className="p-2.5 text-slate-500">{paymentMethodLabel(p.method)}</td>
-                            <td className="p-2.5 text-slate-500">{p.created_by_name || "Staff"}</td>
+                            <td className="p-2.5 text-slate-500">{t(paymentMethodLabel(p.method))}</td>
+                            <td className="p-2.5 text-slate-500">{p.created_by_name || t("Staff")}</td>
                             <td className="p-2.5 text-right text-slate-400 tabular-nums text-[11px]">
                               {formatDateTime(p.created_at)}
                             </td>
@@ -894,8 +896,8 @@ export default function CustomersPage() {
       <Modal
         isOpen={isEditModalOpen}
         onClose={() => setIsEditModalOpen(false)}
-        title="Edit Customer Profile"
-        description="Update customer contact information, address, and remarks."
+        title={t("Edit Customer Profile")}
+        description={t("Update customer contact information, address, and remarks.")}
         maxWidth="md"
       >
         <form
@@ -906,32 +908,32 @@ export default function CustomersPage() {
           className="space-y-4 p-5"
         >
           <div>
-            <label htmlFor="customers-phone-number" className="block text-xs font-semibold text-slate-700">Phone Number *</label>
+            <label htmlFor="customers-phone-number" className="block text-xs font-semibold text-slate-700">{t("Phone Number *")}</label>
             <input
               id="customers-phone-number"
               type="text"
               required
               value={editFormData.phone}
               onChange={(e) => setEditFormData((prev) => ({ ...prev, phone: e.target.value }))}
-              placeholder="e.g. 01712345678"
+              placeholder={t("e.g. {example}", { example: "01712345678" })}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-mono focus:border-slate-900 focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="customers-full-name" className="block text-xs font-semibold text-slate-700">Full Name</label>
+            <label htmlFor="customers-full-name" className="block text-xs font-semibold text-slate-700">{t("Full Name")}</label>
             <input
               id="customers-full-name"
               type="text"
               value={editFormData.name}
               onChange={(e) => setEditFormData((prev) => ({ ...prev, name: e.target.value }))}
-              placeholder="e.g. Masud Rana"
+              placeholder={t("e.g. Masud Rana")}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="customers-customer-type" className="block text-xs font-semibold text-slate-700">Customer Type</label>
+            <label htmlFor="customers-customer-type" className="block text-xs font-semibold text-slate-700">{t("Customer Type")}</label>
             <select
               id="customers-customer-type"
               value={editFormData.type}
@@ -943,32 +945,32 @@ export default function CustomersPage() {
               }
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="Regular">Regular Customer</option>
-              <option value="VIP">VIP Customer</option>
-              <option value="Wholesale">Wholesale Customer</option>
+              <option value="Regular">{t("Regular Customer")}</option>
+              <option value="VIP">{t("VIP Customer")}</option>
+              <option value="Wholesale">{t("Wholesale Customer")}</option>
             </select>
           </div>
 
           <div>
-            <label htmlFor="customers-address" className="block text-xs font-semibold text-slate-700">Address</label>
+            <label htmlFor="customers-address" className="block text-xs font-semibold text-slate-700">{t("Address")}</label>
             <input
               id="customers-address"
               type="text"
               value={editFormData.address}
               onChange={(e) => setEditFormData((prev) => ({ ...prev, address: e.target.value }))}
-              placeholder="e.g. House 12, Road 4, Dhanmondi, Dhaka"
+              placeholder={t("e.g. House 12, Road 4, Dhanmondi, Dhaka")}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="customers-remarks-customer-notes" className="block text-xs font-semibold text-slate-700">Remarks / Customer Notes</label>
+            <label htmlFor="customers-remarks-customer-notes" className="block text-xs font-semibold text-slate-700">{t("Remarks / Customer Notes")}</label>
             <textarea
               id="customers-remarks-customer-notes"
               rows={3}
               value={editFormData.note}
               onChange={(e) => setEditFormData((prev) => ({ ...prev, note: e.target.value }))}
-              placeholder="Special credit limits, instructions, or notes..."
+              placeholder={t("Special credit limits, instructions, or notes...")}
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
@@ -980,7 +982,7 @@ export default function CustomersPage() {
               size="sm"
               onClick={() => setIsEditModalOpen(false)}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               type="submit"
@@ -989,7 +991,7 @@ export default function CustomersPage() {
               disabled={updateCustomerMutation.isPending || !editFormData.phone.trim()}
               className="bg-primary hover:bg-primary-hover text-white font-semibold"
             >
-              Save Changes
+              {t("Save Changes")}
             </Button>
           </div>
         </form>
@@ -999,8 +1001,8 @@ export default function CustomersPage() {
       <Modal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        title="Add New Customer"
-        description="Register a new customer profile."
+        title={t("Add New Customer")}
+        description={t("Register a new customer profile.")}
         maxWidth="md"
       >
         <form
@@ -1011,32 +1013,32 @@ export default function CustomersPage() {
           className="space-y-4 p-5"
         >
           <div>
-            <label htmlFor="customers-phone-number-2" className="block text-xs font-semibold text-slate-700">Phone Number *</label>
+            <label htmlFor="customers-phone-number-2" className="block text-xs font-semibold text-slate-700">{t("Phone Number *")}</label>
             <input
               id="customers-phone-number-2"
               type="text"
               required
               value={createFormData.phone}
               onChange={(e) => setCreateFormData((prev) => ({ ...prev, phone: e.target.value }))}
-              placeholder="e.g. 01712345678"
+              placeholder={t("e.g. {example}", { example: "01712345678" })}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-mono focus:border-slate-900 focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="customers-full-name-2" className="block text-xs font-semibold text-slate-700">Full Name</label>
+            <label htmlFor="customers-full-name-2" className="block text-xs font-semibold text-slate-700">{t("Full Name")}</label>
             <input
               id="customers-full-name-2"
               type="text"
               value={createFormData.name}
               onChange={(e) => setCreateFormData((prev) => ({ ...prev, name: e.target.value }))}
-              placeholder="e.g. Rahim Ahmed"
+              placeholder={t("e.g. Rahim Ahmed")}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="customers-customer-type-2" className="block text-xs font-semibold text-slate-700">Customer Type</label>
+            <label htmlFor="customers-customer-type-2" className="block text-xs font-semibold text-slate-700">{t("Customer Type")}</label>
             <select
               id="customers-customer-type-2"
               value={createFormData.type}
@@ -1048,32 +1050,32 @@ export default function CustomersPage() {
               }
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="Regular">Regular Customer</option>
-              <option value="VIP">VIP Customer</option>
-              <option value="Wholesale">Wholesale Customer</option>
+              <option value="Regular">{t("Regular Customer")}</option>
+              <option value="VIP">{t("VIP Customer")}</option>
+              <option value="Wholesale">{t("Wholesale Customer")}</option>
             </select>
           </div>
 
           <div>
-            <label htmlFor="customers-address-2" className="block text-xs font-semibold text-slate-700">Address</label>
+            <label htmlFor="customers-address-2" className="block text-xs font-semibold text-slate-700">{t("Address")}</label>
             <input
               id="customers-address-2"
               type="text"
               value={createFormData.address}
               onChange={(e) => setCreateFormData((prev) => ({ ...prev, address: e.target.value }))}
-              placeholder="e.g. Mirpur 10, Dhaka"
+              placeholder={t("e.g. Mirpur 10, Dhaka")}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="customers-remarks-note" className="block text-xs font-semibold text-slate-700">Remarks / Note</label>
+            <label htmlFor="customers-remarks-note" className="block text-xs font-semibold text-slate-700">{t("Remarks / Note")}</label>
             <textarea
               id="customers-remarks-note"
               rows={3}
               value={createFormData.note}
               onChange={(e) => setCreateFormData((prev) => ({ ...prev, note: e.target.value }))}
-              placeholder="Optional notes or references..."
+              placeholder={t("Optional notes or references...")}
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
@@ -1085,7 +1087,7 @@ export default function CustomersPage() {
               size="sm"
               onClick={() => setIsCreateModalOpen(false)}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               type="submit"
@@ -1094,7 +1096,7 @@ export default function CustomersPage() {
               disabled={createCustomerMutation.isPending || !createFormData.phone.trim()}
               className="bg-primary hover:bg-primary-hover text-white font-semibold"
             >
-              Create Customer
+              {t("Create Customer")}
             </Button>
           </div>
         </form>

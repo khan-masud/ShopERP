@@ -1,6 +1,7 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { roundMoney } from "@/lib/money";
+import { branchScope } from "@/lib/server/branches";
 import { parseBusinessRange } from "@/lib/server/business-time";
 import { dbQuery } from "@/lib/server/db";
 import { assertCanViewReports } from "@/lib/server/permissions";
@@ -29,7 +30,10 @@ export async function GET(request: NextRequest) {
     await assertCanViewReports(user);
 
     const { searchParams } = new URL(request.url);
-    const range = parseBusinessRange(searchParams, await getShopTimeZone());
+    const range = {
+      ...parseBusinessRange(searchParams, await getShopTimeZone()),
+      branchId: branchScope(user, searchParams),
+    };
     const sortBy = searchParams.get("sortBy")?.trim() === "margin" ? "margin" : "profit";
     const limit = parsePositiveInt(searchParams.get("limit"), 10, 100);
 

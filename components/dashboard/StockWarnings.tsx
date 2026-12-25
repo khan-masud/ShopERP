@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore } from "react";
+import { useT } from "@/components/providers/LanguageProvider";
+import { formatQuantity } from "@/lib/quantity";
 import { AlertCircle, AlertTriangle, X } from "lucide-react";
 
 const lowStockDismissKey = "shoperp.warning.dismiss.low";
@@ -9,13 +11,14 @@ const outOfStockDismissKey = "shoperp.warning.dismiss.out";
 type StockWarningItem = {
   id: string;
   name: string;
+  unit: string;
   stock: number;
   min_stock: number;
 };
 
 function buildNamesText(items: StockWarningItem[]) {
   return items
-    .map((item) => `${item.name} (${item.stock} left)`)
+    .map((item) => `${item.name} (${formatQuantity(item.stock, item.unit)})`)
     .join(", ");
 }
 
@@ -51,6 +54,7 @@ export function StockWarnings({
   lowStockProducts: StockWarningItem[];
   outOfStockProducts: StockWarningItem[];
 }) {
+  const t = useT();
   const lowSignature = useMemo(() => buildSignature(lowStockProducts), [lowStockProducts]);
   const outSignature = useMemo(() => buildSignature(outOfStockProducts), [outOfStockProducts]);
 
@@ -97,7 +101,7 @@ export function StockWarnings({
           <div className="flex items-start gap-2.5">
             <AlertCircle size={17} className="mt-0.5 shrink-0 text-rose-600" />
             <div>
-              <p className="text-xs font-semibold">Stock Exhausted ({outOfStockProducts.length} items)</p>
+              <p className="text-xs font-semibold">{t("Stock Exhausted ({count} items)", { count: outOfStockProducts.length })}</p>
               <p className="mt-0.5 text-xs text-rose-700 leading-relaxed">{buildNamesText(outOfStockProducts)}</p>
             </div>
           </div>
@@ -106,7 +110,7 @@ export function StockWarnings({
             type="button"
             onClick={dismissOutOfStockWarning}
             className="rounded-lg p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-800 transition-colors"
-            aria-label="Dismiss out of stock warning"
+            aria-label={t("Dismiss out of stock warning")}
           >
             <X size={14} />
           </button>
@@ -118,7 +122,7 @@ export function StockWarnings({
           <div className="flex items-start gap-2.5">
             <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-600" />
             <div>
-              <p className="text-xs font-semibold">Low Stock Threshold Reached ({lowStockProducts.length} items)</p>
+              <p className="text-xs font-semibold">{t("Low Stock Threshold Reached ({count} items)", { count: lowStockProducts.length })}</p>
               <p className="mt-0.5 text-xs text-amber-700 leading-relaxed">{buildNamesText(lowStockProducts)}</p>
             </div>
           </div>
@@ -127,7 +131,7 @@ export function StockWarnings({
             type="button"
             onClick={dismissLowStockWarning}
             className="rounded-lg p-1 text-amber-500 hover:bg-amber-100 hover:text-amber-800 transition-colors"
-            aria-label="Dismiss low stock warning"
+            aria-label={t("Dismiss low stock warning")}
           >
             <X size={14} />
           </button>

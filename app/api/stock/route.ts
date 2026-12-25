@@ -6,10 +6,11 @@ import { logAudit } from "@/lib/server/audit";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission, canViewCost } from "@/lib/server/permissions";
-import { withoutCost } from "@/lib/server/products";
+import { BRANCH_STOCK_JOIN, quantityChangeSchema, withoutCost } from "@/lib/server/products";
 import { cleanText, parsePositiveInt } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { assertQuantityFits, changeStock, lockProducts, requireActiveProduct } from "@/lib/server/stock";
 
 type QueryParam = string | number | boolean | Date | null;
 type StockStatusFilter = "all" | "low_stock" | "out_of_stock";
@@ -19,7 +20,10 @@ interface StockProductRow extends RowDataPacket {
   name: string;
   sku: string;
   category: string;
+  unit: string;
+  allow_fraction: number;
   stock: number;
+  total_stock: number;
   min_stock: number;
   buy_price: string;
   sell_price: string;
@@ -29,7 +33,7 @@ interface StockHistoryRow extends RowDataPacket {
   id: string;
   product_id: string;
   product_name: string;
-  change_type: "restock" | "sale" | "adjustment";
+  change_type: "restock" | "sale" | "adjustment" | "transfer";
   quantity_change: number;
   quantity_before: number;
   quantity_after: number;
@@ -49,18 +53,10 @@ interface CountRow extends RowDataPacket {
   total_count: number;
 }
 
-interface ProductForAdjustRow extends RowDataPacket {
-  id: string;
-  name: string;
-  stock: number;
-  min_stock: number;
-  is_active: number;
-}
-
 const stockAdjustSchema = z.object({
   product_id: z.string().min(10).max(36),
   change_type: z.enum(["restock", "adjustment"]),
-  quantity_change: z.number().int().refine((value) => value !== 0, "Quantity change cannot be zero"),
+  quantity_change: quantityChangeSchema,
   note: z.string().max(255).optional().nullable(),
 });
 
@@ -121,9 +117,9 @@ export async function GET(request: NextRequest) {
     }
 
     if (stockStatus === "low_stock") {
-      conditions.push("p.stock > 0 AND p.stock <= p.min_stock");
+      conditions.push("bs.stock > 0 AND bs.stock <= p.min_stock");
     } else if (stockStatus === "out_of_stock") {
-      conditions.push("p.stock <= 0");
+      conditions.push("COALESCE(bs.stock, 0) <= 0");
     }
 
     if (productId) {
@@ -133,8 +129,8 @@ export async function GET(request: NextRequest) {
 
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
-    const historyConditions: string[] = [];
-    const historyValues: QueryParam[] = [];
+    const historyConditions: string[] = ["h.branch_id = ?"];
+    const historyValues: QueryParam[] = [user.branch_id];
 
     if (query) {
       historyConditions.push("(h.product_name LIKE ? OR h.note LIKE ?)");
@@ -155,22 +151,27 @@ export async function GET(request: NextRequest) {
            p.name,
            p.sku,
            p.category,
-           p.stock,
+           p.unit,
+           p.allow_fraction,
+           COALESCE(bs.stock, 0) AS stock,
+           p.stock AS total_stock,
            p.min_stock,
            p.buy_price,
            p.sell_price
          FROM products p
+         ${BRANCH_STOCK_JOIN}
          ${where}
-         ORDER BY (p.stock <= p.min_stock) DESC, p.updated_at DESC
+         ORDER BY (COALESCE(bs.stock, 0) <= p.min_stock) DESC, p.updated_at DESC
          LIMIT ?
          OFFSET ?`,
-        [...values, productPageSize, productOffset],
+        [user.branch_id, ...values, productPageSize, productOffset],
       ),
       dbQuery<CountRow[]>(
         `SELECT COUNT(*) AS total_count
          FROM products p
+         ${BRANCH_STOCK_JOIN}
          ${where}`,
-        values,
+        [user.branch_id, ...values],
       ),
       dbQuery<StockHistoryRow[]>(
         `SELECT
@@ -201,11 +202,13 @@ export async function GET(request: NextRequest) {
       dbQuery<StockSummaryRow[]>(
         `SELECT
            COUNT(*) AS total_products,
-           COALESCE(SUM(CASE WHEN stock > 0 AND stock <= min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count,
-           COALESCE(SUM(CASE WHEN stock <= 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_count,
-           COALESCE(SUM(stock), 0) AS total_stock
-         FROM products
-         WHERE is_active = 1`,
+           COALESCE(SUM(CASE WHEN bs.stock > 0 AND bs.stock <= p.min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count,
+           COALESCE(SUM(CASE WHEN COALESCE(bs.stock, 0) <= 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_count,
+           COALESCE(SUM(bs.stock), 0) AS total_stock
+         FROM products p
+         ${BRANCH_STOCK_JOIN}
+         WHERE p.is_active = 1`,
+        [user.branch_id],
       ),
     ]);
 
@@ -266,59 +269,32 @@ export async function POST(request: NextRequest) {
     const historyId = randomUUID();
 
     const result = await withTransaction(async (conn) => {
-      const [productRows] = await conn.query<ProductForAdjustRow[]>(
-        `SELECT id, name, stock, min_stock, is_active
-         FROM products
-         WHERE id = ?
-         LIMIT 1
-         FOR UPDATE`,
-        [payload.product_id],
-      );
+      const locked = await lockProducts(conn, [payload.product_id], user.branch_id);
+      const product = requireActiveProduct(locked, payload.product_id);
+      assertQuantityFits(product, payload.quantity_change);
 
-      const product = productRows[0];
-      if (!product || product.is_active !== 1) {
-        throw new ApiError(404, "Product not found");
-      }
-
-      const before = Number(product.stock ?? 0);
-      const after = before + payload.quantity_change;
-
-      if (after < 0) {
+      // Goods that were sold without a connection can leave a branch below zero. An
+      // adjustment has to be able to bring it back up in steps.
+      if (payload.quantity_change < 0 && product.stock + payload.quantity_change < 0) {
         throw new ApiError(400, "Stock adjustment would make inventory negative");
       }
 
-      await conn.execute(
-        `UPDATE products
-         SET stock = ?, updated_at = NOW()
-         WHERE id = ?`,
-        [after, product.id],
-      );
-
-      await conn.execute(
-        `INSERT INTO stock_history (
-          id, product_id, product_name, change_type,
-          quantity_change, quantity_before, quantity_after,
-          note, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [
-          historyId,
-          product.id,
-          product.name,
-          payload.change_type,
-          payload.quantity_change,
-          before,
-          after,
-          cleanText(payload.note),
-          user.id,
-        ],
-      );
+      const { before, after } = await changeStock(conn, {
+        id: historyId,
+        product,
+        branchId: user.branch_id,
+        type: payload.change_type,
+        change: payload.quantity_change,
+        note: cleanText(payload.note),
+        userId: user.id,
+      });
 
       await logAudit(
         {
           action: "Stock Adjusted",
           tableName: "stock_history",
           recordId: historyId,
-          detail: `Stock ${payload.change_type} on ${product.name}: ${before} -> ${after} (delta ${payload.quantity_change})`,
+          detail: `Stock ${payload.change_type} on ${product.name}: ${before} -> ${after} (delta ${payload.quantity_change}) in ${user.branch_name}`,
           userId: user.id,
           userEmail: user.email,
         },

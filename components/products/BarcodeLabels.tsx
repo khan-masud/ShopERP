@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
@@ -42,28 +43,29 @@ function buildLabelsHtml(product: LabelProduct, count: number) {
 }
 
 export function BarcodeLabels({ product, onClose }: { product: LabelProduct; onClose: () => void }) {
+  const t = useT();
   const [count, setCount] = useState("10");
   const labels = Number(count);
   const isValid = Number.isInteger(labels) && labels >= 1 && labels <= MAX_LABELS;
   const canPrint = canBeBarcode(product.sku);
 
   return (
-    <Modal isOpen onClose={onClose} title="Print barcode labels" maxWidth="sm">
+    <Modal isOpen onClose={onClose} title={t("Print barcode labels")} maxWidth="sm">
       <form
         className="space-y-4 p-5"
         onSubmit={(event) => {
           event.preventDefault();
           if (!printHtml(buildLabelsHtml(product, labels))) {
-            toast.error("This browser cannot print the labels");
+            toast.error(t("This browser cannot print the labels"));
           }
         }}
       >
         <p className="text-xs text-slate-600">
-          {product.name} ({product.sku}). Each label is 50 × 30 mm.
+          {t("{name} ({sku}). Each label is 50 × 30 mm.", { name: product.name, sku: product.sku })}
         </p>
         {canPrint ? (
           <Input
-            label="Number of labels"
+            label={t("Number of labels")}
             type="number"
             min={1}
             max={MAX_LABELS}
@@ -72,15 +74,15 @@ export function BarcodeLabels({ product, onClose }: { product: LabelProduct; onC
           />
         ) : (
           <p className="text-xs text-rose-600">
-            A barcode can hold only English letters, digits and signs. Change the SKU first.
+            {t("A barcode can hold only English letters, digits and signs. Change the SKU first.")}
           </p>
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={onClose}>
-            Close
+            {t("Close")}
           </Button>
           <Button type="submit" size="sm" disabled={!canPrint || !isValid}>
-            Print
+            {t("Print")}
           </Button>
         </div>
       </form>

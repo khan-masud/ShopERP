@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatCard } from "@/components/ui/StatCard";
@@ -20,6 +21,7 @@ import {
   type ReportDocument,
 } from "@/lib/report-document";
 import { isValidRange, type GroupBy } from "@/lib/report-ranges";
+import { useBranches } from "@/lib/use-branches";
 import { formatDate, formatDateTime, formatTaka } from "@/lib/utils";
 
 type ApiSuccess<T> = {
@@ -147,8 +149,8 @@ function getSummaryItems(report: SummaryResponse) {
   ];
 }
 
-async function fetchRangeSummary(from: string, to: string, groupBy: GroupBy) {
-  const params = new URLSearchParams({ from, to, groupBy });
+async function fetchRangeSummary(from: string, to: string, groupBy: GroupBy, branchId: string) {
+  const params = new URLSearchParams({ from, to, groupBy, branchId });
 
   const res = await fetch(`/api/reports/range?${params.toString()}`, {
     cache: "no-store",
@@ -225,9 +227,15 @@ function toDocument(report: SummaryResponse, title: string, generatedAt: string)
 }
 
 export default function SpecialPreviewPage() {
+  const t = useT();
   const searchParams = useSearchParams();
 
-  const label = searchParams.get("label") || "Custom Range Report";
+  const branchId = searchParams.get("branchId") || "all";
+  const { branches } = useBranches();
+  const branchName = branches.find((branch) => branch.id === branchId)?.name;
+  const reportName = searchParams.get("label") || "Custom Range Report";
+  const label = branchName ? `${reportName}, ${branchName}` : reportName;
+  const shownLabel = branchName ? `${t(reportName)}, ${branchName}` : t(reportName);
   const from = searchParams.get("from") ?? "";
   const to = searchParams.get("to") ?? "";
   const groupBy = (searchParams.get("groupBy") === "month" ? "month" : "day") as GroupBy;
@@ -245,8 +253,8 @@ export default function SpecialPreviewPage() {
   const [duePageSize, setDuePageSize] = useState(10);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["special-preview-range", from, to, groupBy],
-    queryFn: () => fetchRangeSummary(from, to, groupBy),
+    queryKey: ["special-preview-range", from, to, groupBy, branchId],
+    queryFn: () => fetchRangeSummary(from, to, groupBy, branchId),
     enabled: hasValidRange,
   });
 
@@ -272,14 +280,14 @@ export default function SpecialPreviewPage() {
 
   async function exportWith(action: (report: ReportDocument) => Promise<unknown> | unknown) {
     if (!data) {
-      toast.error("The report is not ready yet");
+      toast.error(t("The report is not ready yet"));
       return;
     }
 
     try {
       await action(toDocument(data, label, generatedAt));
     } catch (exportError) {
-      toast.error((exportError as Error).message);
+      toast.error(t((exportError as Error).message));
     }
   }
 
@@ -292,7 +300,7 @@ export default function SpecialPreviewPage() {
   function handleExportPdf() {
     void exportWith(async (report) => {
       if ((await exportReportPdf(report)) === "print") {
-        toast("This report has Bangla text. Choose “Save as PDF” in the print window", { duration: 8000 });
+        toast(t("This report has Bangla text. Choose “Save as PDF” in the print window"), { duration: 8000 });
       }
     });
   }
@@ -304,7 +312,7 @@ export default function SpecialPreviewPage() {
   if (!hasValidRange) {
     return (
       <Card className="p-6 text-sm text-red-600">
-        Invalid report range. Please go back and open the special report again.
+        {t("Invalid report range. Please go back and open the special report again.")}
       </Card>
     );
   }
@@ -313,39 +321,39 @@ export default function SpecialPreviewPage() {
     <div className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold text-slate-900">{label}</h2>
+          <h2 className="text-2xl font-semibold text-slate-900">{shownLabel}</h2>
           <p className="text-sm text-slate-500">
-            Range: {formatDate(from)} to {formatDate(to)} | Group by: {groupBy} | Generated: {formatDateTime(generatedAt)}
+            {t("Range: {date} to {date2} | Grouped by: {grouping} | Generated: {date3}", { date: formatDate(from), date2: formatDate(to), grouping: groupBy === "day" ? t("Day") : t("Month"), date3: formatDateTime(generatedAt) })}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={handlePrint}>Print</Button>
-          <Button variant="secondary" onClick={handleExportPdf}>Export PDF</Button>
-          <Button variant="secondary" onClick={handleExportExcel}>Export Excel</Button>
+          <Button variant="secondary" onClick={handlePrint}>{t("Print")}</Button>
+          <Button variant="secondary" onClick={handleExportPdf}>{t("Export PDF")}</Button>
+          <Button variant="secondary" onClick={handleExportExcel}>{t("Export Excel")}</Button>
         </div>
       </div>
 
-      {isLoading ? <Card className="p-5 text-sm text-slate-500">Generating special report...</Card> : null}
-      {error ? <Card className="p-5 text-sm text-red-600">{error.message}</Card> : null}
+      {isLoading ? <Card className="p-5 text-sm text-slate-500">{t("Generating special report...")}</Card> : null}
+      {error ? <Card className="p-5 text-sm text-red-600">{t(error.message)}</Card> : null}
 
       {data ? (
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard title="Sell" value={String(data.summary.sale_count)} accent="blue" />
-            <StatCard title="Sales Total" value={formatTaka(data.summary.sales_total)} accent="green" />
-            <StatCard title="Gross Profit" value={formatTaka(data.summary.gross_profit)} accent="green" />
-            <StatCard title="Net Profit" value={formatTaka(data.summary.net_profit)} accent={data.summary.net_profit >= 0 ? "green" : "red"} />
+            <StatCard title={t("Sell")} value={String(data.summary.sale_count)} accent="blue" />
+            <StatCard title={t("Sales Total")} value={formatTaka(data.summary.sales_total)} accent="green" />
+            <StatCard title={t("Gross Profit")} value={formatTaka(data.summary.gross_profit)} accent="green" />
+            <StatCard title={t("Net Profit")} value={formatTaka(data.summary.net_profit)} accent={data.summary.net_profit >= 0 ? "green" : "red"} />
           </div>
 
           <Card className="overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">Detailed Summary</h3></div>
+            <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">{t("Detailed Summary")}</h3></div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 text-left">Metric</th><th className="px-3 py-2 text-right">Value</th></tr></thead>
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 text-left">{t("Metric")}</th><th className="px-3 py-2 text-right">{t("Value")}</th></tr></thead>
                 <tbody>
                   {getSummaryItems(data).map((item) => (
                     <tr key={item.label} className="border-t border-slate-100">
-                      <td className="px-3 py-2">{item.label}</td>
+                      <td className="px-3 py-2">{t(item.label)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{item.value}</td>
                     </tr>
                   ))}
@@ -355,24 +363,24 @@ export default function SpecialPreviewPage() {
           </Card>
 
           <Card className="overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">Trend</h3></div>
+            <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">{t("Trend")}</h3></div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-3 py-2 text-left">Period</th>
-                    <th className="px-3 py-2 text-right">Sell</th>
-                    <th className="px-3 py-2 text-right">Sales Total</th>
-                    <th className="px-3 py-2 text-right">Total Due</th>
-                    <th className="px-3 py-2 text-right">Due Collected</th>
-                    <th className="px-3 py-2 text-right">Total Expenses</th>
-                    <th className="px-3 py-2 text-right">Gross Profit</th>
-                    <th className="px-3 py-2 text-right">Net Profit</th>
+                    <th className="px-3 py-2 text-left">{t("Period")}</th>
+                    <th className="px-3 py-2 text-right">{t("Sell")}</th>
+                    <th className="px-3 py-2 text-right">{t("Sales Total")}</th>
+                    <th className="px-3 py-2 text-right">{t("Total Due")}</th>
+                    <th className="px-3 py-2 text-right">{t("Due Collected")}</th>
+                    <th className="px-3 py-2 text-right">{t("Total Expenses")}</th>
+                    <th className="px-3 py-2 text-right">{t("Gross Profit")}</th>
+                    <th className="px-3 py-2 text-right">{t("Net Profit")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {trendPager.rows.length === 0 ? (
-                    <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={8}>No trend data.</td></tr>
+                    <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={8}>{t("No trend data.")}</td></tr>
                   ) : (
                     trendPager.rows.map((row) => (
                       <tr key={row.period} className="border-t border-slate-100">
@@ -391,46 +399,46 @@ export default function SpecialPreviewPage() {
               </table>
             </div>
             <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
-              <span>Showing {trendPager.rows.length} of {trendPager.totalCount}</span>
+              <span>{t("Showing {count} of {totalCount}", { count: trendPager.rows.length, totalCount: trendPager.totalCount })}</span>
               <div className="flex items-center gap-2">
                 <select className="h-8 rounded border border-slate-300 px-2" value={String(trendPageSize)} onChange={(e) => { setTrendPageSize(Number(e.target.value)); setTrendPage(1); }}>
                   <option value="10">10</option><option value="20">20</option><option value="50">50</option>
                 </select>
-                <Button size="sm" variant="ghost" disabled={trendPager.page <= 1} onClick={() => setTrendPage((p) => Math.max(1, p - 1))}>Previous</Button>
-                <span>Page {trendPager.page} of {trendPager.totalPages}</span>
-                <Button size="sm" variant="ghost" disabled={trendPager.page >= trendPager.totalPages} onClick={() => setTrendPage((p) => p + 1)}>Next</Button>
+                <Button size="sm" variant="ghost" disabled={trendPager.page <= 1} onClick={() => setTrendPage((p) => Math.max(1, p - 1))}>{t("Previous")}</Button>
+                <span>{t("Page {page} of {totalPages}", { page: trendPager.page, totalPages: trendPager.totalPages })}</span>
+                <Button size="sm" variant="ghost" disabled={trendPager.page >= trendPager.totalPages} onClick={() => setTrendPage((p) => p + 1)}>{t("Next")}</Button>
               </div>
             </div>
           </Card>
 
           <Card className="overflow-hidden">
-            <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">Stock Changes</h3></div>
+            <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">{t("Stock Changes")}</h3></div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-3 py-2 text-left">Last Changed</th>
-                    <th className="px-3 py-2 text-left">Product</th>
-                    <th className="px-3 py-2 text-right">Entries</th>
-                    <th className="px-3 py-2 text-right">Restocked</th>
-                    <th className="px-3 py-2 text-right">Sold</th>
-                    <th className="px-3 py-2 text-right">Adjusted</th>
-                    <th className="px-3 py-2 text-right">Net Change</th>
+                    <th className="px-3 py-2 text-left">{t("Last Changed")}</th>
+                    <th className="px-3 py-2 text-left">{t("Product")}</th>
+                    <th className="px-3 py-2 text-right">{t("Entries")}</th>
+                    <th className="px-3 py-2 text-right">{t("Restocked")}</th>
+                    <th className="px-3 py-2 text-right">{t("Sold")}</th>
+                    <th className="px-3 py-2 text-right">{t("Adjusted")}</th>
+                    <th className="px-3 py-2 text-right">{t("Net Change")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {stockPager.rows.length === 0 ? (
-                    <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={7}>No stock change data.</td></tr>
+                    <tr><td className="px-3 py-8 text-center text-slate-500" colSpan={7}>{t("No stock change data.")}</td></tr>
                   ) : (
                     stockPager.rows.map((row) => (
                       <tr key={row.id} className="border-t border-slate-100">
                         <td className="px-3 py-2">{row.last_changed_at}</td>
                         <td className="px-3 py-2">{row.product_name}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{row.entry_count}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{row.restocked_units}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{row.sold_units}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{row.adjustment_units}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{row.net_change_units}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatUnits(row.entry_count)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatUnits(row.restocked_units)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatUnits(row.sold_units)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatUnits(row.adjustment_units)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatUnits(row.net_change_units)}</td>
                       </tr>
                     ))
                   )}
@@ -438,31 +446,31 @@ export default function SpecialPreviewPage() {
               </table>
             </div>
             <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
-              <span>Showing {stockPager.rows.length} of {stockPager.totalCount}</span>
+              <span>{t("Showing {count} of {totalCount}", { count: stockPager.rows.length, totalCount: stockPager.totalCount })}</span>
               <div className="flex items-center gap-2">
                 <select className="h-8 rounded border border-slate-300 px-2" value={String(stockPageSize)} onChange={(e) => { setStockPageSize(Number(e.target.value)); setStockPage(1); }}>
                   <option value="10">10</option><option value="20">20</option><option value="50">50</option>
                 </select>
-                <Button size="sm" variant="ghost" disabled={stockPager.page <= 1} onClick={() => setStockPage((p) => Math.max(1, p - 1))}>Previous</Button>
-                <span>Page {stockPager.page} of {stockPager.totalPages}</span>
-                <Button size="sm" variant="ghost" disabled={stockPager.page >= stockPager.totalPages} onClick={() => setStockPage((p) => p + 1)}>Next</Button>
+                <Button size="sm" variant="ghost" disabled={stockPager.page <= 1} onClick={() => setStockPage((p) => Math.max(1, p - 1))}>{t("Previous")}</Button>
+                <span>{t("Page {page} of {totalPages}", { page: stockPager.page, totalPages: stockPager.totalPages })}</span>
+                <Button size="sm" variant="ghost" disabled={stockPager.page >= stockPager.totalPages} onClick={() => setStockPage((p) => p + 1)}>{t("Next")}</Button>
               </div>
             </div>
           </Card>
 
           <div className="grid gap-4 xl:grid-cols-2">
             <Card className="overflow-hidden">
-              <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">Expense Breakdown</h3></div>
+              <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">{t("Expense Breakdown")}</h3></div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 text-left">Category</th><th className="px-3 py-2 text-right">Entries</th><th className="px-3 py-2 text-right">Total Amount</th></tr></thead>
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 text-left">{t("Category")}</th><th className="px-3 py-2 text-right">{t("Entries")}</th><th className="px-3 py-2 text-right">{t("Total Amount")}</th></tr></thead>
                   <tbody>
                     {expensePager.rows.length === 0 ? (
-                      <tr><td className="px-3 py-6 text-center text-slate-500" colSpan={3}>No expense data.</td></tr>
+                      <tr><td className="px-3 py-6 text-center text-slate-500" colSpan={3}>{t("No expense data.")}</td></tr>
                     ) : (
                       expensePager.rows.map((row) => (
                         <tr key={row.category} className="border-t border-slate-100">
-                          <td className="px-3 py-2">{row.category}</td>
+                          <td className="px-3 py-2">{t(row.category)}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{row.expense_count}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{formatTaka(row.total_amount)}</td>
                         </tr>
@@ -472,30 +480,30 @@ export default function SpecialPreviewPage() {
                 </table>
               </div>
               <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
-                <span>Showing {expensePager.rows.length} of {expensePager.totalCount}</span>
+                <span>{t("Showing {count} of {totalCount}", { count: expensePager.rows.length, totalCount: expensePager.totalCount })}</span>
                 <div className="flex items-center gap-2">
                   <select className="h-8 rounded border border-slate-300 px-2" value={String(expensePageSize)} onChange={(e) => { setExpensePageSize(Number(e.target.value)); setExpensePage(1); }}>
                     <option value="5">5</option><option value="10">10</option><option value="20">20</option>
                   </select>
-                  <Button size="sm" variant="ghost" disabled={expensePager.page <= 1} onClick={() => setExpensePage((p) => Math.max(1, p - 1))}>Previous</Button>
-                  <span>Page {expensePager.page} of {expensePager.totalPages}</span>
-                  <Button size="sm" variant="ghost" disabled={expensePager.page >= expensePager.totalPages} onClick={() => setExpensePage((p) => p + 1)}>Next</Button>
+                  <Button size="sm" variant="ghost" disabled={expensePager.page <= 1} onClick={() => setExpensePage((p) => Math.max(1, p - 1))}>{t("Previous")}</Button>
+                  <span>{t("Page {page} of {totalPages}", { page: expensePager.page, totalPages: expensePager.totalPages })}</span>
+                  <Button size="sm" variant="ghost" disabled={expensePager.page >= expensePager.totalPages} onClick={() => setExpensePage((p) => p + 1)}>{t("Next")}</Button>
                 </div>
               </div>
             </Card>
 
             <Card className="overflow-hidden">
-              <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">Top Due Customers</h3></div>
+              <div className="border-b border-slate-200 px-4 py-3"><h3 className="text-sm font-semibold text-slate-900">{t("Top Due Customers")}</h3></div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 text-left">Customer</th><th className="px-3 py-2 text-left">Phone</th><th className="px-3 py-2 text-right">Due</th></tr></thead>
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2 text-left">{t("Customer")}</th><th className="px-3 py-2 text-left">{t("Phone")}</th><th className="px-3 py-2 text-right">{t("Due")}</th></tr></thead>
                   <tbody>
                     {duePager.rows.length === 0 ? (
-                      <tr><td className="px-3 py-6 text-center text-slate-500" colSpan={3}>No due customer data.</td></tr>
+                      <tr><td className="px-3 py-6 text-center text-slate-500" colSpan={3}>{t("No due customer data.")}</td></tr>
                     ) : (
                       duePager.rows.map((row) => (
                         <tr key={row.id} className="border-t border-slate-100">
-                          <td className="px-3 py-2">{row.name || "Walk-in"}</td>
+                          <td className="px-3 py-2">{row.name || t("Walk-in")}</td>
                           <td className="px-3 py-2">{row.phone}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{formatTaka(row.due)}</td>
                         </tr>
@@ -505,14 +513,14 @@ export default function SpecialPreviewPage() {
                 </table>
               </div>
               <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-500">
-                <span>Showing {duePager.rows.length} of {duePager.totalCount}</span>
+                <span>{t("Showing {count} of {totalCount}", { count: duePager.rows.length, totalCount: duePager.totalCount })}</span>
                 <div className="flex items-center gap-2">
                   <select className="h-8 rounded border border-slate-300 px-2" value={String(duePageSize)} onChange={(e) => { setDuePageSize(Number(e.target.value)); setDuePage(1); }}>
                     <option value="5">5</option><option value="10">10</option><option value="20">20</option>
                   </select>
-                  <Button size="sm" variant="ghost" disabled={duePager.page <= 1} onClick={() => setDuePage((p) => Math.max(1, p - 1))}>Previous</Button>
-                  <span>Page {duePager.page} of {duePager.totalPages}</span>
-                  <Button size="sm" variant="ghost" disabled={duePager.page >= duePager.totalPages} onClick={() => setDuePage((p) => p + 1)}>Next</Button>
+                  <Button size="sm" variant="ghost" disabled={duePager.page <= 1} onClick={() => setDuePage((p) => Math.max(1, p - 1))}>{t("Previous")}</Button>
+                  <span>{t("Page {page} of {totalPages}", { page: duePager.page, totalPages: duePager.totalPages })}</span>
+                  <Button size="sm" variant="ghost" disabled={duePager.page >= duePager.totalPages} onClick={() => setDuePage((p) => p + 1)}>{t("Next")}</Button>
                 </div>
               </div>
             </Card>

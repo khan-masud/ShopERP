@@ -27,6 +27,10 @@ interface SaleDetailRow extends RowDataPacket {
   note: string | null;
   created_at: Date;
   created_by_name: string | null;
+  branch_id: string;
+  branch_name: string;
+  client_ref: string | null;
+  is_offline: number;
   customer_type: "VIP" | "Regular" | "Wholesale" | null;
   customer_due: string | null;
   loyalty_points: number | null;
@@ -37,6 +41,8 @@ interface SaleItemRow extends RowDataPacket {
   id: string;
   product_id: string;
   product_name: string;
+  unit: string;
+  allow_fraction: number;
   quantity: number;
   buy_price?: string;
   sell_price: string;
@@ -126,11 +132,16 @@ export async function GET(
          s.note,
          s.created_at,
          u.name AS created_by_name,
+         s.branch_id,
+         b.name AS branch_name,
+         s.client_ref,
+         s.is_offline,
          c.type AS customer_type,
          c.due AS customer_due,
          c.loyalty_points
        FROM sales s
        LEFT JOIN users u ON u.id = s.created_by
+       LEFT JOIN branches b ON b.id = s.branch_id
        LEFT JOIN customers c ON c.id = s.customer_id
        WHERE s.id = ?
        LIMIT 1`,
@@ -145,11 +156,13 @@ export async function GET(
     const showCost = await canViewCost(user);
     const [items, duePayments, paymentSummaryRows, payments] = await Promise.all([
       dbQuery<SaleItemRow[]>(
-        `SELECT id, product_id, product_name, quantity, sell_price, total, created_at${showCost ? ", buy_price" : ""}
-         FROM sale_items
-         WHERE sale_id = ?
-           AND quantity > 0
-         ORDER BY created_at ASC, id ASC`,
+        `SELECT si.id, si.product_id, si.product_name, p.unit, p.allow_fraction,
+                si.quantity, si.sell_price, si.total, si.created_at${showCost ? ", si.buy_price" : ""}
+         FROM sale_items si
+         LEFT JOIN products p ON p.id = si.product_id
+         WHERE si.sale_id = ?
+           AND si.quantity > 0
+         ORDER BY si.created_at ASC, si.id ASC`,
         [saleId],
       ),
       dbQuery<DuePaymentRow[]>(

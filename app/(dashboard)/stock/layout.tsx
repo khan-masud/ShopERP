@@ -1,7 +1,7 @@
-import type { Metadata } from "next";
+import { titled } from "@/lib/server/language";
 import { guardModulePage } from "@/lib/server/page-guards";
 
-export const metadata: Metadata = { title: "Stock" };
+export const generateMetadata = titled("Stock");
 
 export default async function StockLayout({
   children,

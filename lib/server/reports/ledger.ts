@@ -61,7 +61,14 @@ interface PeriodRow extends RowDataPacket {
   [column: string]: unknown;
 }
 
-/** Sold and returned goods in the range, one row per line. Takes start, end, start, end. */
+/** A range of days in one branch, or in all of them when branchId is null. */
+export type ReportScope = BusinessRange & { branchId: string | null };
+
+/** For a query where a null value means every branch. It takes the branch id twice. */
+export const inBranch = (column: string) => `(? IS NULL OR ${column} = ?)`;
+export const branchParams = (scope: ReportScope) => [scope.branchId, scope.branchId];
+
+/** Sold and returned goods in the range, one row per line. Its values are ledgerParams. */
 export const LINE_LEDGER_SQL = `
   SELECT s.created_at AS happened_at, si.product_id, si.product_name,
          si.original_quantity AS quantity,
@@ -69,18 +76,20 @@ export const LINE_LEDGER_SQL = `
          si.buy_price * si.original_quantity AS cost
   FROM sales s
   INNER JOIN sale_items si ON si.sale_id = s.id
-  WHERE s.created_at >= ? AND s.created_at < ?
+  WHERE s.created_at >= ? AND s.created_at < ? AND ${inBranch("s.branch_id")}
   UNION ALL
   SELECT r.created_at, ri.product_id, ri.product_name,
          -ri.quantity,
          -ri.net_total,
          -ri.buy_price * ri.quantity
   FROM sale_refunds r
+  INNER JOIN sales s ON s.id = r.sale_id
   INNER JOIN sale_refund_items ri ON ri.refund_id = r.id
-  WHERE r.created_at >= ? AND r.created_at < ?`;
+  WHERE r.created_at >= ? AND r.created_at < ? AND ${inBranch("s.branch_id")}`;
 
-export function ledgerParams(range: BusinessRange) {
-  return [range.start, range.end, range.start, range.end];
+export function ledgerParams(scope: ReportScope) {
+  const once = [scope.start, scope.end, ...branchParams(scope)];
+  return [...once, ...once];
 }
 
 function toNumber(value: unknown) {
@@ -97,24 +106,25 @@ function addTotals(target: Totals, source: Partial<Totals>) {
 }
 
 /** Totals for each shop day that had any activity. */
-export async function loadDailyMetrics(range: BusinessRange): Promise<Map<string, Totals>> {
+export async function loadDailyMetrics(range: ReportScope): Promise<Map<string, Totals>> {
   const day = (column: string) => `DATE_FORMAT(${localTimeSql(column, range)}, '%Y-%m-%d')`;
-  const bounds = [range.start, range.end];
+  const bounds = [range.start, range.end, ...branchParams(range)];
 
   const results = await Promise.all([
     dbQuery<PeriodRow[]>(
       `SELECT ${day("created_at")} AS period,
               COUNT(*) AS sale_count, SUM(original_total) AS sales_total, SUM(due) AS due_total
        FROM sales
-       WHERE created_at >= ? AND created_at < ?
+       WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}
        GROUP BY period`,
       bounds,
     ),
     dbQuery<PeriodRow[]>(
-      `SELECT ${day("created_at")} AS period,
-              SUM(refund_amount) AS refund_total, -SUM(refund_amount) AS sales_total
-       FROM sale_refunds
-       WHERE created_at >= ? AND created_at < ?
+      `SELECT ${day("r.created_at")} AS period,
+              SUM(r.refund_amount) AS refund_total, -SUM(r.refund_amount) AS sales_total
+       FROM sale_refunds r
+       INNER JOIN sales s ON s.id = r.sale_id
+       WHERE r.created_at >= ? AND r.created_at < ? AND ${inBranch("s.branch_id")}
        GROUP BY period`,
       bounds,
     ),
@@ -132,7 +142,7 @@ export async function loadDailyMetrics(range: BusinessRange): Promise<Map<string
               SUM(amount) AS collected_total,
               SUM(IF(kind = 'due', amount, 0)) AS due_collected
        FROM payment_entries
-       WHERE created_at >= ? AND created_at < ?
+       WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}
        GROUP BY period`,
       bounds,
     ),
@@ -142,9 +152,9 @@ export async function loadDailyMetrics(range: BusinessRange): Promise<Map<string
               SUM(IF(category = ?, amount, 0)) AS purchase_total,
               -SUM(IF(category = ?, 0, amount)) AS net_profit
        FROM expenses
-       WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0
+       WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0 AND ${inBranch("branch_id")}
        GROUP BY period`,
-      [STOCK_EXPENSE_CATEGORY, STOCK_EXPENSE_CATEGORY, range.from, range.to],
+      [STOCK_EXPENSE_CATEGORY, STOCK_EXPENSE_CATEGORY, range.from, range.to, ...branchParams(range)],
     ),
   ]);
 
@@ -202,14 +212,14 @@ interface CustomerTotalsRow extends RowDataPacket {
   outstanding_due: string;
 }
 
-export async function loadStockMovement(range: BusinessRange) {
+export async function loadStockMovement(range: ReportScope) {
   const rows = await dbQuery<MovementRow[]>(
     `SELECT SUM(IF(change_type = 'restock', quantity_change, 0)) AS restocked_units,
             -SUM(IF(change_type = 'sale', quantity_change, 0)) AS sold_units,
             SUM(IF(change_type = 'adjustment', quantity_change, 0)) AS adjustment_units
      FROM stock_history
-     WHERE created_at >= ? AND created_at < ?`,
-    [range.start, range.end],
+     WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}`,
+    [range.start, range.end, ...branchParams(range)],
   );
 
   return {
@@ -243,7 +253,7 @@ interface MethodRow extends RowDataPacket {
   net_amount: string;
 }
 
-export async function loadPaymentsByMethod(range: BusinessRange) {
+export async function loadPaymentsByMethod(range: ReportScope) {
   const rows = await dbQuery<MethodRow[]>(
     `SELECT method,
             SUM(IF(kind = 'sale', amount, 0)) AS sale_amount,
@@ -251,10 +261,10 @@ export async function loadPaymentsByMethod(range: BusinessRange) {
             -SUM(IF(kind = 'refund', amount, 0)) AS refund_amount,
             SUM(amount) AS net_amount
      FROM payment_entries
-     WHERE created_at >= ? AND created_at < ?
+     WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}
      GROUP BY method
      ORDER BY net_amount DESC`,
-    [range.start, range.end],
+    [range.start, range.end, ...branchParams(range)],
   );
 
   return rows.map((row) => ({
@@ -264,6 +274,32 @@ export async function loadPaymentsByMethod(range: BusinessRange) {
     refund_amount: toNumber(row.refund_amount),
     net_amount: toNumber(row.net_amount),
   }));
+}
+
+interface SupplierTotalsRow extends RowDataPacket {
+  purchased: string;
+  paid: string;
+  outstanding: string;
+}
+
+/** Goods from suppliers. Their cost reaches the profit when they are sold, not here. */
+export async function loadSupplierTotals(range: ReportScope) {
+  const bounds = [range.start, range.end, ...branchParams(range)];
+  const rows = await dbQuery<SupplierTotalsRow[]>(
+    `SELECT
+       (SELECT COALESCE(SUM(IF(kind = 'receive', total, -total)), 0) FROM purchase_receipts
+        WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}) AS purchased,
+       (SELECT COALESCE(SUM(amount), 0) FROM supplier_payments
+        WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}) AS paid,
+       (SELECT COALESCE(SUM(GREATEST(due, 0)), 0) FROM suppliers) AS outstanding`,
+    [...bounds, ...bounds],
+  );
+
+  return {
+    purchased: toNumber(rows[0]?.purchased),
+    paid: toNumber(rows[0]?.paid),
+    outstanding: toNumber(rows[0]?.outstanding),
+  };
 }
 
 export function assertGroupingFits(range: BusinessRange, groupBy: GroupBy) {

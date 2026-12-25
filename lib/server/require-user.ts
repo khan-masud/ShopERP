@@ -12,6 +12,9 @@ export type SessionUser = {
   name: string;
   email: string;
   role: UserRole;
+  /** Where this person works now. An admin can change it, staff cannot. */
+  branch_id: string;
+  branch_name: string;
 };
 
 interface UserRow extends RowDataPacket {
@@ -19,6 +22,8 @@ interface UserRow extends RowDataPacket {
   name: string;
   email: string;
   role: UserRole;
+  branch_id: string;
+  branch_name: string;
   maintenance_mode: number;
 }
 
@@ -31,11 +36,13 @@ async function getActiveUser(payload: TokenPayload): Promise<UserRow | null> {
   }
 
   const rows = await dbQuery<UserRow[]>(
-    `SELECT u.id, u.name, u.email, u.role,
+    `SELECT u.id, u.name, u.email, u.role, b.id AS branch_id, b.name AS branch_name,
             COALESCE((SELECT maintenance_mode FROM site_settings WHERE id = 1), 0) AS maintenance_mode
      FROM users u
      INNER JOIN login_history lh
        ON lh.user_id = u.id AND lh.id = ? AND lh.logged_out_at IS NULL
+     INNER JOIN branches b
+       ON b.id = COALESCE(u.branch_id, (SELECT id FROM branches WHERE is_default = 1 LIMIT 1))
      WHERE u.id = ? AND u.is_active = 1
      LIMIT 1`,
     [payload.sessionId, payload.sub],
@@ -45,7 +52,14 @@ async function getActiveUser(payload: TokenPayload): Promise<UserRow | null> {
 }
 
 function toSessionUser(row: UserRow): SessionUser {
-  return { id: row.id, name: row.name, email: row.email, role: row.role };
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    branch_id: row.branch_id,
+    branch_name: row.branch_name,
+  };
 }
 
 export async function getUserFromRequest(request: NextRequest) {

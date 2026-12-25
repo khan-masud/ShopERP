@@ -1,16 +1,20 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { roundMoney } from "@/lib/money";
+import { branchScope } from "@/lib/server/branches";
 import { parseBusinessRange } from "@/lib/server/business-time";
 import { dbQuery } from "@/lib/server/db";
 import { assertCanViewReports } from "@/lib/server/permissions";
 import {
   assertGroupingFits,
+  branchParams,
   groupMetrics,
+  inBranch,
   loadCustomerTotals,
   loadDailyMetrics,
   loadPaymentsByMethod,
   loadStockMovement,
+  loadSupplierTotals,
   sumMetrics,
 } from "@/lib/server/reports/ledger";
 import { parsePositiveInt } from "@/lib/server/request";
@@ -59,19 +63,23 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const settings = await getSiteSettingsProfile();
-    const range = parseBusinessRange(searchParams, settings.timezone);
+    const range = {
+      ...parseBusinessRange(searchParams, settings.timezone),
+      branchId: branchScope(user, searchParams),
+    };
     const groupBy = searchParams.get("groupBy")?.trim() === "month" ? "month" : "day";
     assertGroupingFits(range, groupBy);
 
     const pageParam = searchParams.get("trendPage")?.trim() || searchParams.get("page")?.trim() || null;
     const pageSizeParam =
       searchParams.get("trendPageSize")?.trim() || searchParams.get("pageSize")?.trim() || null;
-    const bounds = [range.start, range.end];
+    const bounds = [range.start, range.end, ...branchParams(range)];
 
     const [
       days,
       customers,
       stockMovement,
+      suppliers,
       paymentsByMethod,
       stockSnapshotRows,
       expenseRows,
@@ -81,6 +89,7 @@ export async function GET(request: NextRequest) {
       loadDailyMetrics(range),
       loadCustomerTotals(),
       loadStockMovement(range),
+      loadSupplierTotals(range),
       loadPaymentsByMethod(range),
       dbQuery<StockSnapshotRow[]>(
         `SELECT
@@ -90,22 +99,28 @@ export async function GET(request: NextRequest) {
            COALESCE(SUM(stock <= 0), 0) AS out_of_stock_count,
            COALESCE(SUM(stock * buy_price), 0) AS stock_value_buy,
            COALESCE(SUM(stock * sell_price), 0) AS stock_value_sell
-         FROM products
-         WHERE is_active = 1`,
+         FROM (
+           SELECT p.buy_price, p.sell_price, p.min_stock,
+                  IF(? IS NULL, p.stock, COALESCE(bs.stock, 0)) AS stock
+           FROM products p
+           LEFT JOIN branch_stock bs ON bs.product_id = p.id AND bs.branch_id = ?
+           WHERE p.is_active = 1
+         ) branch_products`,
+        branchParams(range),
       ),
       dbQuery<ExpenseBreakdownRow[]>(
         `SELECT category, COUNT(*) AS expense_count, SUM(amount) AS total_amount
          FROM expenses
-         WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0
+         WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0 AND ${inBranch("branch_id")}
          GROUP BY category
          ORDER BY total_amount DESC`,
-        [range.from, range.to],
+        [range.from, range.to, ...branchParams(range)],
       ),
       dbQuery<DueCustomerRow[]>(
         `SELECT c.id, MAX(c.name) AS name, MAX(c.phone) AS phone, SUM(s.due) AS due
          FROM sales s
          INNER JOIN customers c ON c.id = s.customer_id
-         WHERE s.created_at >= ? AND s.created_at < ? AND s.due > 0
+         WHERE s.created_at >= ? AND s.created_at < ? AND ${inBranch("s.branch_id")} AND s.due > 0
          GROUP BY c.id
          ORDER BY due DESC, MAX(s.created_at) DESC
          LIMIT 200`,
@@ -122,7 +137,7 @@ export async function GET(request: NextRequest) {
            SUM(quantity_change) AS net_change_units,
            MAX(created_at) AS last_changed_at
          FROM stock_history
-         WHERE created_at >= ? AND created_at < ?
+         WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}
          GROUP BY product_id
          ORDER BY last_changed_at DESC, product_name ASC
          LIMIT 2000`,
@@ -149,6 +164,9 @@ export async function GET(request: NextRequest) {
         total_customers: customers.total,
         due_customers_count: customers.withDue,
         outstanding_due: customers.outstandingDue,
+        supplier_purchases: suppliers.purchased,
+        supplier_payments: suppliers.paid,
+        supplier_due: suppliers.outstanding,
       },
       trend: pagedTrend,
       payments_by_method: paymentsByMethod,

@@ -1,28 +1,32 @@
 # ShopERP
 
-> ShopERP is a free, open-source point of sale and ERP system for a single retail shop. It records sales, tracks stock, keeps every customer's due balance (baki), logs expenses and produces reports in taka. Self-hosted, MIT licensed, built with Next.js and MySQL.
+> ShopERP is a free, open-source point of sale and ERP system for retail shops with one or more branches. It records sales, tracks stock, keeps the due balance (baki) of customers and suppliers, closes the cash drawer and produces reports in taka, in Bangla or English. Self-hosted, MIT licensed, built with Next.js and MySQL.
 
-Version 1.0.0. Author: Abdullah Al Masud. The interface is in English. Requires Node.js 20.9 or newer and MySQL 8.0.
+Version 1.1.0. Author: Abdullah Al Masud. The interface is in English and Bangla. Requires Node.js 20.9 or newer and MySQL 8.0.
 
 ## Features
 
 - Today's sales: Scan a barcode or pick products by name, take cash, bKash, Nagad, card or a mix of them, and print a receipt. Each sale gets an invoice number you can look up later.
 - Baki: Unpaid amounts are saved against the customer's phone number. When they pay, apply the money to one sale or to the oldest dues first.
+- Loose rice, oil and dal: Sell by weight or volume, such as 1.25 kg or 0.5 liter. The price and the stock follow the exact quantity.
+- What you owe suppliers: Order goods, receive them in parts and record payments. Each supplier's account shows what you still owe or have paid in advance.
 - Stock coming in and going out: Each sale reduces stock. Restocks and corrections are saved with a note, and products at or below their minimum are marked.
 - Returned goods: Refund some or all of a sale. The items go back into stock and the customer's due is adjusted.
+- The cash drawer: Open a shift with the cash you start with. At closing, count the drawer and see at once if money is missing.
+- More than one shop: Each branch has its own stock, sales, cash and staff. Send goods from one branch to another.
+- When the connection drops: Keep selling. Sales wait on the device and are saved on the server when the connection is back.
 - Rent, bills and salaries: Log expenses by category and date, then see them beside sales.
-- Month-end totals: Get selling, due, stock, expense, customer, profit and payment reports for any dates, and save them as Excel or PDF files.
+- Month-end totals: Get selling, due, stock, expense, customer, supplier, profit and payment reports for any dates, and save them as Excel or PDF files.
 - Who did what: Give each staff member a login, choose what staff can see and change, and check the audit log.
 
-## Not supported in version 1.0.0
+## Not supported in version 1.1.0
 
-- More than one branch or warehouse
-- Supplier accounts or purchase orders
 - A direct connection to bKash, Nagad or card machines (you type in the amount)
-- Work offline without a connection to its server
+- Refunds, due collection and stock changes without a connection (selling works offline)
+- Offline selling at a plain http address (it needs HTTPS or localhost)
 - Sales on due without a customer phone number
-- Fractional quantities such as 0.5 kg
-- A Bangla interface (the screens are in English)
+- A different price for each branch
+- Printed and exported reports in Bangla (they are in English)
 - Spending loyalty points
 
 ## Questions
@@ -41,11 +45,19 @@ Yes, with a scanner that types like a keyboard and presses Enter, which most USB
 
 ### Does it need the internet?
 
-Not for daily use if ShopERP and MySQL run on a computer in your shop. You need the internet to install it.
+Not for daily use if ShopERP and MySQL run on a computer in your shop. If the server is somewhere else, you can keep selling while the connection is down, and the sales are sent later. You need the internet to install it.
+
+### Is it in Bangla?
+
+Yes. Switch between Bangla and English at the top of any page. Menus, messages and receipts change, and each person can choose their own language.
+
+### Can it track what I owe suppliers?
+
+Yes. Goods you receive add to the supplier's due, and payments and returns reduce it. You can enter an old due when you add the supplier.
 
 ### Which shops does it suit?
 
-Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack.
+Grocery, super shop, stationery, cosmetics and similar shops that sell by piece, pack, weight or volume.
 
 ### What is it built with?
 

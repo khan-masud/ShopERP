@@ -59,6 +59,24 @@ export async function brokenLedgerRules() {
     "customer due equals the due of their sales": `SELECT c.id FROM customers c
        LEFT JOIN sales s ON s.customer_id = c.id
        GROUP BY c.id, c.due HAVING ABS(c.due - COALESCE(SUM(s.due), 0)) > 0.001`,
+    "the stock of the branches adds up to the total": `SELECT p.id FROM products p
+       LEFT JOIN branch_stock b ON b.product_id = p.id
+       GROUP BY p.id, p.stock HAVING p.stock <> COALESCE(SUM(b.stock), 0)`,
+    "the last history entry of a branch is its stock": `SELECT s.product_id FROM branch_stock s
+       INNER JOIN (
+         SELECT branch_id, product_id, SUM(quantity_change) AS moved FROM stock_history GROUP BY branch_id, product_id
+       ) h ON h.branch_id = s.branch_id AND h.product_id = s.product_id
+       WHERE EXISTS (SELECT 1 FROM stock_history o WHERE o.product_id = s.product_id AND o.note = 'Opening stock')
+         AND h.moved <> s.stock`,
+    "supplier due equals goods minus payments": `SELECT s.id FROM suppliers s
+       WHERE s.due <> s.opening_due
+         + COALESCE((SELECT SUM(IF(kind = 'receive', total, -total)) FROM purchase_receipts WHERE supplier_id = s.id), 0)
+         - COALESCE((SELECT SUM(amount) FROM supplier_payments WHERE supplier_id = s.id), 0)`,
+    "everything belongs to a branch": `SELECT id FROM sales WHERE branch_id IS NULL
+       UNION ALL SELECT id FROM payment_entries WHERE branch_id IS NULL
+       UNION ALL SELECT id FROM stock_history WHERE branch_id IS NULL
+       UNION ALL SELECT id FROM expenses WHERE branch_id IS NULL
+       UNION ALL SELECT id FROM users WHERE branch_id IS NULL AND role = 'staff'`,
     "no line is refunded beyond its net amount": `SELECT si.id FROM sale_items si
        INNER JOIN sale_refund_items r ON r.sale_item_id = si.id
        GROUP BY si.id, si.net_total HAVING SUM(r.net_total) - si.net_total > 0.001`,

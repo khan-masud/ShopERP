@@ -5,7 +5,7 @@ type StoredKey = { body: string; key: string };
  * and the cashier tries again, even after reloading the page, the server recognises
  * the key and does not make a second sale. A changed request gets a new key.
  */
-export function createIdempotencyKeys(name: string) {
+export function createIdempotencyKeys(name: string, makeKey = () => `${name}-${randomId()}`) {
   const storageKey = `shoperp.request.${name}`;
   let current: StoredKey | null = null;
 
@@ -22,7 +22,7 @@ export function createIdempotencyKeys(name: string) {
   return {
     keyFor(body: string) {
       const existing = read();
-      current = existing?.body === body ? existing : { body, key: `${name}-${randomId()}` };
+      current = existing?.body === body ? existing : { body, key: makeKey() };
 
       try {
         window.sessionStorage.setItem(storageKey, JSON.stringify(current));
@@ -49,4 +49,16 @@ function randomId() {
   // randomUUID is missing on plain http, which is how many shops open the app.
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Without letters and digits that look alike, because people read it from a receipt. */
+const NUMBER_LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+/** A number for a sale that is unique without asking the server, like 7K3M-9QXA-2BVD. */
+export function saleNumber() {
+  const letters = Array.from(
+    crypto.getRandomValues(new Uint8Array(12)),
+    (byte) => NUMBER_LETTERS[byte % NUMBER_LETTERS.length],
+  ).join("");
+  return letters.replace(/(.{4})(?=.)/g, "$1-");
 }

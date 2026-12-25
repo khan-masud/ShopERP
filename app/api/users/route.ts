@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/server/auth";
 import { logAudit } from "@/lib/server/audit";
+import { assertCanPlaceStaff, requireActiveBranch } from "@/lib/server/branches";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
@@ -20,6 +21,8 @@ interface StaffUserRow extends RowDataPacket {
   phone: string | null;
   role: "staff";
   is_active: number;
+  branch_id: string | null;
+  branch_name: string | null;
   last_login_at: Date | null;
   created_at: Date;
   updated_at: Date;
@@ -33,6 +36,7 @@ const createStaffUserSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().email().max(191),
   phone: z.string().max(30).optional().nullable(),
+  branch_id: z.string().min(10).max(36).optional(),
   password: z.string().min(8).max(100),
 });
 
@@ -44,6 +48,8 @@ function serializeUser(row: StaffUserRow) {
     phone: row.phone,
     role: row.role,
     is_active: row.is_active === 1,
+    branch_id: row.branch_id,
+    branch_name: row.branch_name,
     last_login_at: row.last_login_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -89,6 +95,8 @@ export async function GET(request: NextRequest) {
            u.phone,
            u.role,
            u.is_active,
+           u.branch_id,
+           (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name,
            u.last_login_at,
            u.created_at,
            u.updated_at
@@ -142,18 +150,24 @@ export async function POST(request: NextRequest) {
     const staffId = randomUUID();
     const email = payload.email.trim().toLowerCase();
     const passwordHash = await hashPassword(payload.password);
+    const branchId = payload.branch_id ?? user.branch_id;
+    if (branchId !== user.branch_id) {
+      assertCanPlaceStaff(user);
+      await requireActiveBranch(branchId);
+    }
 
     const createdUser = await withTransaction(async (conn) => {
       await conn.execute(
         `INSERT INTO users (
-          id, name, email, phone, password_hash, role, is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'staff', 1, NOW(), NOW())`,
+          id, name, email, phone, password_hash, role, branch_id, is_active, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'staff', ?, 1, NOW(), NOW())`,
         [
           staffId,
           payload.name.trim(),
           email,
           cleanText(payload.phone),
           passwordHash,
+          branchId,
         ],
       );
 
@@ -165,6 +179,8 @@ export async function POST(request: NextRequest) {
            u.phone,
            u.role,
            u.is_active,
+           u.branch_id,
+           (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name,
            u.last_login_at,
            u.created_at,
            u.updated_at

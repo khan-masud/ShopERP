@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   User,
 } from "lucide-react";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -115,6 +116,7 @@ function getActionBadgeVariant(action: string): "default" | "success" | "warning
 }
 
 export default function AuditPage() {
+  const t = useT();
   const [search, setSearch] = useState("");
   const [action, setAction] = useState("");
   const [table, setTable] = useState("");
@@ -166,25 +168,25 @@ export default function AuditPage() {
       {/* KPI Cards Strip */}
       <div className="grid gap-3 sm:grid-cols-3">
         <StatCard
-          title="Matching Events"
+          title={t("Matching Events")}
           value={String(totalCount)}
           icon={<ShieldAlert size={16} />}
           accent="blue"
-          helperText="Total logs captured"
+          helperText={t("Total logs captured")}
         />
         <StatCard
-          title="Active Actors"
+          title={t("Active Actors")}
           value={String(uniqueUsers)}
           icon={<User size={16} />}
           accent="emerald"
-          helperText="Distinct staff users"
+          helperText={t("Distinct staff users")}
         />
         <StatCard
-          title="Operation Types"
+          title={t("Operation Types")}
           value={String(uniqueActions)}
           icon={<Activity size={16} />}
           accent="purple"
-          helperText="Distinct action types"
+          helperText={t("Distinct action types")}
         />
       </div>
 
@@ -192,12 +194,12 @@ export default function AuditPage() {
       <Card className="p-4 space-y-3">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Search Detail / ID</label>
+            <label className="block text-xs font-medium text-slate-700">{t("Search Detail / ID")}</label>
             <div className="relative mt-1">
               <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Action, record ID, or message..."
+                placeholder={t("Action, record ID, or message...")}
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -209,7 +211,7 @@ export default function AuditPage() {
           </div>
 
           <div>
-            <label htmlFor="audit-action-type" className="block text-xs font-medium text-slate-700">Action Type</label>
+            <label htmlFor="audit-action-type" className="block text-xs font-medium text-slate-700">{t("Action Type")}</label>
             <select
               id="audit-action-type"
               value={action}
@@ -219,7 +221,7 @@ export default function AuditPage() {
               }}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="">All Actions</option>
+              <option value="">{t("All Actions")}</option>
               {actionOptions.map((item) => (
                 <option key={item} value={item}>
                   {item}
@@ -229,7 +231,7 @@ export default function AuditPage() {
           </div>
 
           <div>
-            <label htmlFor="audit-target-table" className="block text-xs font-medium text-slate-700">Target Table</label>
+            <label htmlFor="audit-target-table" className="block text-xs font-medium text-slate-700">{t("Target Table")}</label>
             <select
               id="audit-target-table"
               value={table}
@@ -239,7 +241,7 @@ export default function AuditPage() {
               }}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="">All Tables</option>
+              <option value="">{t("All Tables")}</option>
               {tableOptions.map((item) => (
                 <option key={item} value={item}>
                   {item}
@@ -249,7 +251,7 @@ export default function AuditPage() {
           </div>
 
           <div>
-            <label htmlFor="audit-actor" className="block text-xs font-medium text-slate-700">Actor</label>
+            <label htmlFor="audit-actor" className="block text-xs font-medium text-slate-700">{t("Actor")}</label>
             <select
               id="audit-actor"
               value={userName}
@@ -259,7 +261,7 @@ export default function AuditPage() {
               }}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="">All Users</option>
+              <option value="">{t("All Users")}</option>
               {userNameOptions.map((item) => (
                 <option key={item} value={item}>
                   {item}
@@ -284,7 +286,7 @@ export default function AuditPage() {
               }}
             >
               <RotateCcw size={12} />
-              Reset Filters
+              {t("Reset Filters")}
             </Button>
           </div>
         </div>
@@ -294,40 +296,40 @@ export default function AuditPage() {
       <Card className="overflow-hidden">
         <div className="border-b border-slate-100 p-4 flex items-center justify-between">
           <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-            Event Log ({totalCount})
+            {t("Event Log ({totalCount})", { totalCount })}
           </h3>
-          <span className="text-xs text-slate-400">Chronological feed</span>
+          <span className="text-xs text-slate-400">{t("Chronological feed")}</span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="min-w-full text-xs">
             <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
-                <th className="p-3 text-left">Timestamp</th>
-                <th className="p-3 text-left">Operation</th>
-                <th className="p-3 text-left">Resource Table</th>
-                <th className="p-3 text-left">Actor</th>
-                <th className="p-3 text-left">IP Address</th>
-                <th className="p-3 text-left">Event Details</th>
+                <th className="p-3 text-left">{t("Timestamp")}</th>
+                <th className="p-3 text-left">{t("Operation")}</th>
+                <th className="p-3 text-left">{t("Resource Table")}</th>
+                <th className="p-3 text-left">{t("Actor")}</th>
+                <th className="p-3 text-left">{t("IP Address")}</th>
+                <th className="p-3 text-left">{t("Event Details")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    Loading audit trail...
+                    {t("Loading audit trail...")}
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-rose-600">
-                    Failed to load security audit logs.
+                    {t("Failed to load security audit logs.")}
                   </td>
                 </tr>
               ) : logs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    No audit records match the current filter criteria.
+                    {t("No audit records match the current filter criteria.")}
                   </td>
                 </tr>
               ) : (
@@ -342,16 +344,16 @@ export default function AuditPage() {
                       </Badge>
                     </td>
                     <td className="p-3 font-mono text-slate-600 text-[11px]">
-                      {log.table_name || "&mdash;"}
+                      {log.table_name || "-"}
                     </td>
                     <td className="p-3">
-                      <p className="font-semibold text-slate-900">{log.user_name || "System"}</p>
+                      <p className="font-semibold text-slate-900">{log.user_name || t("System")}</p>
                       {log.user_email ? (
                         <p className="text-[10px] text-slate-400">{log.user_email}</p>
                       ) : null}
                     </td>
                     <td className="p-3 font-mono text-slate-400 text-[11px]">
-                      {log.ip_address || "&mdash;"}
+                      {log.ip_address || "-"}
                     </td>
                     <td className="p-3 text-slate-700 max-w-md break-words font-mono text-[11px]">
                       {log.detail}
@@ -366,12 +368,12 @@ export default function AuditPage() {
         {/* Pagination footer */}
         <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
           <span>
-            Showing {logs.length} of {totalCount} events
+            {t("Showing {count} of {totalCount} events", { count: logs.length, totalCount })}
           </span>
           <div className="flex items-center gap-1">
             <Button
               size="xs"
-              aria-label="Previous page"
+              aria-label={t("Previous page")}
               variant="secondary"
               onClick={() => setPage((p) => Math.max(p - 1, 1))}
               disabled={activePage <= 1}
@@ -383,7 +385,7 @@ export default function AuditPage() {
             </span>
             <Button
               size="xs"
-              aria-label="Next page"
+              aria-label={t("Next page")}
               variant="secondary"
               onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
               disabled={activePage >= totalPages}

@@ -30,14 +30,32 @@ export function parsePositiveInt(value: string | null, fallback: number, max: nu
   return Number.isFinite(parsed) ? Math.min(Math.max(Math.floor(parsed), min), max) : fallback;
 }
 
-export function parseSaleId(input: string) {
-  const saleId = Number(input);
-  if (!Number.isSafeInteger(saleId) || saleId <= 0) {
-    throw new ApiError(400, "Invalid sale id");
+function parseNumberId(input: string, what: string) {
+  const id = Number(input);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new ApiError(400, `Invalid ${what} id`);
   }
 
-  return saleId;
+  return id;
 }
+
+export const parseSaleId = (input: string) => parseNumberId(input, "sale");
+export const parsePurchaseId = (input: string) => parseNumberId(input, "purchase");
+export const parseShiftId = (input: string) => parseNumberId(input, "shift");
+
+/** A search text for LIKE, in which % and _ mean themselves. */
+export const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+
+export function parseUuid(input: string, what: string) {
+  if (!/^[0-9a-fA-F-]{36}$/.test(input)) {
+    throw new ApiError(400, `Invalid ${what} id`);
+  }
+
+  return input;
+}
+
+export const isDuplicateEntry = (error: unknown) =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "ER_DUP_ENTRY";
 
 /** Adds an optional shop-day filter on a UTC column. */
 export function dayFilter(

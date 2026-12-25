@@ -1,16 +1,20 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { roundMoney } from "@/lib/money";
+import { branchScope } from "@/lib/server/branches";
 import { parseBusinessRange } from "@/lib/server/business-time";
 import { dbQuery } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
 import {
   assertGroupingFits,
+  branchParams,
+  inBranch,
   loadCustomerTotals,
   loadDailyMetrics,
   loadPaymentsByMethod,
   loadStockMovement,
+  loadSupplierTotals,
   sumMetrics,
 } from "@/lib/server/reports/ledger";
 import { TEMPLATE_KEYS, templateBuilders, type TemplateKey } from "@/lib/server/reports/templates";
@@ -36,12 +40,15 @@ export async function GET(request: NextRequest) {
     }
 
     const settings = await getSiteSettingsProfile();
-    const range = parseBusinessRange(searchParams, settings.timezone);
+    const range = {
+      ...parseBusinessRange(searchParams, settings.timezone),
+      branchId: branchScope(user, searchParams),
+    };
     const groupBy = searchParams.get("groupBy")?.trim() === "month" ? "month" : "day";
     assertGroupingFits(range, groupBy);
 
     const days = await loadDailyMetrics(range);
-    const [report, customers, stock, dueRows, payments] = await Promise.all([
+    const [report, customers, stock, suppliers, dueRows, payments] = await Promise.all([
       templateBuilders[template]({
         range,
         groupBy,
@@ -52,11 +59,12 @@ export async function GET(request: NextRequest) {
       }),
       loadCustomerTotals(),
       loadStockMovement(range),
+      loadSupplierTotals(range),
       dbQuery<DueRow[]>(
         `SELECT COUNT(DISTINCT customer_id) AS customers, COALESCE(SUM(due), 0) AS amount
          FROM sales
-         WHERE created_at >= ? AND created_at < ? AND due > 0`,
-        [range.start, range.end],
+         WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")} AND due > 0`,
+        [range.start, range.end, ...branchParams(range)],
       ),
       loadPaymentsByMethod(range),
     ]);
@@ -79,6 +87,9 @@ export async function GET(request: NextRequest) {
         gross_profit: totals.gross_profit,
         net_profit: totals.net_profit,
         outstanding_due: customers.outstandingDue,
+        supplier_purchases: suppliers.purchased,
+        supplier_payments: suppliers.paid,
+        supplier_due: suppliers.outstanding,
         today_due_amount: roundMoney(Number(dueRows[0]?.amount ?? 0)),
         today_due_customers: Number(dueRows[0]?.customers ?? 0),
         total_customers: customers.total,

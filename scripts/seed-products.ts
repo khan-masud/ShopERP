@@ -9,6 +9,8 @@ interface DemoProduct {
   category: Category;
   sku: string;
   unit: string;
+  /** Sold by weight or volume. */
+  allow_fraction?: boolean;
   buy_price: number;
   sell_price: number;
   stock: number;
@@ -18,7 +20,33 @@ interface DemoProduct {
 }
 
 const DEMO_PRODUCTS: DemoProduct[] = [
-  // Food & Grains (6 items)
+  // Food & Grains (8 items)
+  {
+    name: "Loose Miniket Rice",
+    category: "Food",
+    sku: "PRD-FD-190",
+    unit: "kg",
+    allow_fraction: true,
+    buy_price: 68.0,
+    sell_price: 76.0,
+    stock: 120.5,
+    min_stock: 25,
+    supplier: "Karwan Bazar Rice Store",
+    expiry_date: "2027-10-31",
+  },
+  {
+    name: "Loose Soybean Oil",
+    category: "Food",
+    sku: "PRD-FD-191",
+    unit: "liter",
+    allow_fraction: true,
+    buy_price: 158.0,
+    sell_price: 172.0,
+    stock: 48.75,
+    min_stock: 10,
+    supplier: "Karwan Bazar Rice Store",
+    expiry_date: "2027-08-31",
+  },
   {
     name: "Aarong Premium Miniket Rice (5kg)",
     category: "Food",
@@ -399,25 +427,33 @@ async function run() {
     let insertedCount = 0;
     let updatedCount = 0;
 
+    const [branches] = await connection.query<RowDataPacket[]>(
+      "SELECT id FROM branches WHERE is_default = 1 LIMIT 1",
+    );
+    if (!branches[0]) throw new Error("Run npm run db:apply first");
+    const branchId = branches[0].id as string;
+
     for (const p of DEMO_PRODUCTS) {
       const [existing] = await connection.query<RowDataPacket[]>(
         "SELECT id FROM products WHERE sku = ? LIMIT 1",
         [p.sku],
       );
 
+      let productId: string = randomUUID();
+
       if (existing && existing.length > 0) {
-        const productId = existing[0].id;
+        productId = existing[0].id;
         await connection.execute(
           `UPDATE products 
-           SET name = ?, category = ?, unit = ?, buy_price = ?, sell_price = ?, stock = ?, min_stock = ?, supplier = ?, expiry_date = ?, is_active = 1, updated_at = NOW()
+           SET name = ?, category = ?, unit = ?, allow_fraction = ?, buy_price = ?, sell_price = ?, min_stock = ?, supplier = ?, expiry_date = ?, is_active = 1, updated_at = NOW()
            WHERE id = ?`,
           [
             p.name,
             p.category,
             p.unit,
+            p.allow_fraction ? 1 : 0,
             p.buy_price,
             p.sell_price,
-            p.stock,
             p.min_stock,
             p.supplier,
             p.expiry_date,
@@ -426,17 +462,17 @@ async function run() {
         );
         updatedCount += 1;
       } else {
-        const productId = randomUUID();
         await connection.execute(
           `INSERT INTO products (
-            id, name, category, sku, unit, buy_price, sell_price, stock, min_stock, supplier, expiry_date, is_active, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())`,
+            id, name, category, sku, unit, allow_fraction, buy_price, sell_price, stock, min_stock, supplier, expiry_date, is_active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())`,
           [
             productId,
             p.name,
             p.category,
             p.sku,
             p.unit,
+            p.allow_fraction ? 1 : 0,
             p.buy_price,
             p.sell_price,
             p.stock,
@@ -449,13 +485,24 @@ async function run() {
         // Record Initial Stock Movement
         await connection.execute(
           `INSERT INTO stock_history (
-            id, product_id, product_name, change_type, quantity_change, quantity_before, quantity_after, note, created_at
-          ) VALUES (?, ?, ?, 'restock', ?, 0, ?, 'Initial demo inventory load', NOW())`,
-          [randomUUID(), productId, p.name, p.stock, p.stock],
+            id, branch_id, product_id, product_name, change_type, quantity_change, quantity_before, quantity_after, note, created_at
+          ) VALUES (?, ?, ?, ?, 'restock', ?, 0, ?, 'Initial demo inventory load', NOW())`,
+          [randomUUID(), branchId, productId, p.name, p.stock, p.stock],
         );
 
         insertedCount += 1;
       }
+
+      // The stock is what the branches have together.
+      await connection.execute(
+        `INSERT INTO branch_stock (branch_id, product_id, stock) VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE stock = VALUES(stock)`,
+        [branchId, productId, p.stock],
+      );
+      await connection.execute(
+        `UPDATE products SET stock = (SELECT SUM(stock) FROM branch_stock WHERE product_id = ?) WHERE id = ?`,
+        [productId, productId],
+      );
     }
 
     console.log(`\n✅ Product Seeding Completed Successfully!`);

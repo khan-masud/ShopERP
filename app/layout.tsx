@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Noto_Sans_Bengali } from "next/font/google";
 import { AppProviders } from "@/components/providers/AppProviders";
+import { getLanguage } from "@/lib/server/language";
 import { getSiteSettingsForDisplay } from "@/lib/server/site-settings";
 import "./globals.css";
 
@@ -15,6 +16,13 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+const bengali = Noto_Sans_Bengali({
+  variable: "--font-bengali",
+  subsets: ["bengali"],
+  // The browser fetches it when a page has Bangla letters.
+  preload: false,
 });
 
 function iconTypeByPath(pathname: string) {
@@ -59,12 +67,12 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const settings = await getSiteSettingsForDisplay();
+  const [settings, language] = await Promise.all([getSiteSettingsForDisplay(), getLanguage()]);
 
   return (
     <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      lang={language}
+      className={`${geistSans.variable} ${geistMono.variable} ${bengali.variable} h-full antialiased`}
       style={
         {
           "--shop-primary": settings.primary_color,
@@ -91,7 +99,7 @@ export default async function RootLayout({
         data-shoperp-pos-rounding={settings.is_pos_rounding_enabled}
       >
         <div className="flex min-h-full flex-col">
-          <AppProviders>{children}</AppProviders>
+          <AppProviders language={language}>{children}</AppProviders>
         </div>
       </body>
     </html>

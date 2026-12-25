@@ -1,7 +1,7 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import type { RowDataPacket } from "mysql2/promise";
 import { AlertTriangle, ArrowRight, Package, ShoppingBag, Users } from "lucide-react";
+import { getT, titled } from "@/lib/server/language";
 import { DashboardShortcuts } from "@/components/dashboard/DashboardShortcuts";
 import { StockWarnings } from "@/components/dashboard/StockWarnings";
 import { Badge } from "@/components/ui/Badge";
@@ -10,8 +10,11 @@ import { StatCard } from "@/components/ui/StatCard";
 import { dbQuery } from "@/lib/server/db";
 import { businessToday, parseBusinessRange } from "@/lib/server/business-time";
 import { guardModulePage } from "@/lib/server/page-guards";
+import { BRANCH_STOCK_JOIN } from "@/lib/server/products";
 import { getUserPermissionMap } from "@/lib/server/permissions";
 import { getSiteSettingsForDisplay } from "@/lib/server/site-settings";
+import type { Translate } from "@/lib/i18n/translate";
+import { formatQuantity } from "@/lib/quantity";
 import { formatDateTime, formatTaka } from "@/lib/utils";
 
 interface NumberRow extends RowDataPacket {
@@ -33,6 +36,7 @@ interface LowStockRow extends RowDataPacket {
   id: string;
   name: string;
   sku: string;
+  unit: string;
   stock: number;
   min_stock: number;
 }
@@ -40,6 +44,7 @@ interface LowStockRow extends RowDataPacket {
 interface ProductVelocityRow extends RowDataPacket {
   id: string;
   name: string;
+  unit: string;
   stock: number;
   min_stock: number;
   qty_30d: string;
@@ -50,6 +55,7 @@ type VelocityRisk = "critical" | "high" | "medium" | "safe";
 type ProductVelocityView = {
   id: string;
   name: string;
+  unit: string;
   stock: number;
   minStock: number;
   qty30d: number;
@@ -105,36 +111,36 @@ function getVelocityRisk(stock: number, minStock: number, daysToStockout: number
   return "safe";
 }
 
-function velocityRiskBadge(risk: VelocityRisk) {
+function velocityRiskBadge(risk: VelocityRisk, t: Translate) {
   if (risk === "critical") {
     return (
       <Badge variant="danger" size="sm" dot>
-        Critical
+        {t("Critical")}
       </Badge>
     );
   }
   if (risk === "high") {
     return (
       <Badge variant="warning" size="sm" dot>
-        High Risk
+        {t("High Risk")}
       </Badge>
     );
   }
   if (risk === "medium") {
     return (
       <Badge variant="info" size="sm">
-        Moderate
+        {t("Moderate")}
       </Badge>
     );
   }
   return (
     <Badge variant="success" size="sm">
-      Stable
+      {t("Stable")}
     </Badge>
   );
 }
 
-async function getDashboardData(timezone: string): Promise<DashboardData> {
+async function getDashboardData(timezone: string, branchId: string): Promise<DashboardData> {
   const todayKey = businessToday(timezone);
   const today = parseBusinessRange(new URLSearchParams({ from: todayKey, to: todayKey }), timezone);
 
@@ -153,8 +159,8 @@ async function getDashboardData(timezone: string): Promise<DashboardData> {
     dbQuery<NumberRow[]>(
       `SELECT COUNT(*) AS value
        FROM sales
-       WHERE created_at >= ? AND created_at < ?`,
-      [today.start, today.end],
+       WHERE created_at >= ? AND created_at < ? AND branch_id = ?`,
+      [today.start, today.end, branchId],
     ),
     dbQuery<NumberRow[]>(
       `SELECT COUNT(*) AS value
@@ -168,16 +174,20 @@ async function getDashboardData(timezone: string): Promise<DashboardData> {
     ),
     dbQuery<NumberRow[]>(
       `SELECT COUNT(*) AS value
-       FROM products
-       WHERE is_active = 1
-         AND stock > 0
-         AND stock <= min_stock`,
+       FROM products p
+       ${BRANCH_STOCK_JOIN}
+       WHERE p.is_active = 1
+         AND bs.stock > 0
+         AND bs.stock <= p.min_stock`,
+      [branchId],
     ),
     dbQuery<NumberRow[]>(
       `SELECT COUNT(*) AS value
-       FROM products
-       WHERE is_active = 1
-         AND stock <= 0`,
+       FROM products p
+       ${BRANCH_STOCK_JOIN}
+       WHERE p.is_active = 1
+         AND COALESCE(bs.stock, 0) <= 0`,
+      [branchId],
     ),
     dbQuery<NumberRow[]>(
       `SELECT COUNT(*) AS value
@@ -204,46 +214,55 @@ async function getDashboardData(timezone: string): Promise<DashboardData> {
          FROM sale_items
          GROUP BY sale_id
        ) si ON si.sale_id = s.id
+       WHERE s.branch_id = ?
        ORDER BY s.created_at DESC
        LIMIT 8`,
+      [branchId],
     ),
     dbQuery<LowStockRow[]>(
-      `SELECT id, name, sku, stock, min_stock
-       FROM products
-       WHERE is_active = 1
-         AND stock > 0
-         AND stock <= min_stock
-       ORDER BY stock ASC, min_stock DESC, name ASC
+      `SELECT p.id, p.name, p.sku, p.unit, bs.stock, p.min_stock
+       FROM products p
+       ${BRANCH_STOCK_JOIN}
+       WHERE p.is_active = 1
+         AND bs.stock > 0
+         AND bs.stock <= p.min_stock
+       ORDER BY bs.stock ASC, p.min_stock DESC, p.name ASC
        LIMIT 50`,
+      [branchId],
     ),
     dbQuery<LowStockRow[]>(
-      `SELECT id, name, sku, stock, min_stock
-       FROM products
-       WHERE is_active = 1
-         AND stock <= 0
-       ORDER BY name ASC
+      `SELECT p.id, p.name, p.sku, p.unit, COALESCE(bs.stock, 0) AS stock, p.min_stock
+       FROM products p
+       ${BRANCH_STOCK_JOIN}
+       WHERE p.is_active = 1
+         AND COALESCE(bs.stock, 0) <= 0
+       ORDER BY p.name ASC
        LIMIT 50`,
+      [branchId],
     ),
     dbQuery<ProductVelocityRow[]>(
       `SELECT
          p.id,
          p.name,
-         p.stock,
+         p.unit,
+         COALESCE(bs.stock, 0) AS stock,
          p.min_stock,
          COALESCE(v.qty_30d, 0) AS qty_30d
        FROM products p
+       ${BRANCH_STOCK_JOIN}
        LEFT JOIN (
          SELECT
            si.product_id,
            COALESCE(SUM(si.quantity), 0) AS qty_30d
          FROM sale_items si
          INNER JOIN sales s ON s.id = si.sale_id
-         WHERE s.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+         WHERE s.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) AND s.branch_id = ?
          GROUP BY si.product_id
        ) v ON v.product_id = p.id
        WHERE p.is_active = 1
-       ORDER BY COALESCE(v.qty_30d, 0) DESC, p.stock ASC
+       ORDER BY COALESCE(v.qty_30d, 0) DESC, bs.stock ASC
        LIMIT 12`,
+      [branchId, branchId],
     ),
   ]);
 
@@ -259,6 +278,7 @@ async function getDashboardData(timezone: string): Promise<DashboardData> {
     return {
       id: row.id,
       name: row.name,
+      unit: row.unit,
       stock: Number(row.stock ?? 0),
       minStock: Number(row.min_stock ?? 0),
       qty30d,
@@ -282,15 +302,16 @@ async function getDashboardData(timezone: string): Promise<DashboardData> {
   };
 }
 
-export const metadata: Metadata = { title: "Dashboard" };
+export const generateMetadata = titled("Dashboard");
 
 export default async function DashboardPage() {
+  const t = await getT();
   const user = await guardModulePage("dashboard");
   const [settings, permissions] = await Promise.all([
     getSiteSettingsForDisplay(),
     getUserPermissionMap(user),
   ]);
-  const data = await getDashboardData(settings.timezone);
+  const data = await getDashboardData(settings.timezone, user.branch_id);
 
   return (
     <div className="space-y-6">
@@ -302,39 +323,39 @@ export default async function DashboardPage() {
       {/* KPI Stats Grid */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Today Invoices"
+          title={t("Today Invoices")}
           value={String(data.todaySalesCount)}
           icon={<ShoppingBag size={16} />}
           accent="blue"
-          helperText="Completed counter checkouts"
+          helperText={t("Completed counter checkouts")}
         />
         <StatCard
-          title="Active Products"
+          title={t("Active Products")}
           value={String(data.activeProductsCount)}
           icon={<Package size={16} />}
           accent="emerald"
-          helperText="In active retail catalog"
+          helperText={t("In active retail catalog")}
         />
         <StatCard
-          title="Registered Clients"
+          title={t("Registered Clients")}
           value={String(data.activeCustomersCount)}
           icon={<Users size={16} />}
           accent="purple"
-          helperText={`+${data.newCustomers30dCount} new in 30d`}
+          helperText={t("+{newCustomers30dCount} new in 30d", { newCustomers30dCount: data.newCustomers30dCount })}
         />
         <StatCard
-          title="Inventory Risks"
+          title={t("Inventory Risks")}
           value={String(data.lowStockCount + data.outOfStockCount)}
           icon={<AlertTriangle size={16} />}
           accent="rose"
-          helperText={`${data.outOfStockCount} out of stock, ${data.lowStockCount} low`}
+          helperText={t("{outOfStockCount} out of stock, {lowStockCount} low", { outOfStockCount: data.outOfStockCount, lowStockCount: data.lowStockCount })}
         />
       </div>
 
       {/* Quick Launchpad Shortcuts */}
       <div className="space-y-2">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          Quick Actions
+          {t("Quick Actions")}
         </h3>
         <DashboardShortcuts
           allowed={{
@@ -354,16 +375,16 @@ export default async function DashboardPage() {
             <div className="flex items-center justify-between border-b border-slate-100 p-4">
               <div>
                 <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-                  Recent Transactions
+                  {t("Recent Transactions")}
                 </h3>
-                <p className="text-xs text-slate-500">Latest sales orders and counter checkouts</p>
+                <p className="text-xs text-slate-500">{t("Latest sales orders and counter checkouts")}</p>
               </div>
               {permissions.sales.can_view ? (
                 <Link
                   href="/sales"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
                 >
-                  View All
+                  {t("View All")}
                   <ArrowRight size={13} />
                 </Link>
               ) : null}
@@ -373,18 +394,18 @@ export default async function DashboardPage() {
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                   <tr>
-                    <th className="p-3 text-left">Invoice</th>
-                    <th className="p-3 text-left">Customer</th>
-                    <th className="p-3 text-right">Total</th>
-                    <th className="p-3 text-right">Status</th>
-                    <th className="p-3 text-right">Date</th>
+                    <th className="p-3 text-left">{t("Invoice")}</th>
+                    <th className="p-3 text-left">{t("Customer")}</th>
+                    <th className="p-3 text-right">{t("Total")}</th>
+                    <th className="p-3 text-right">{t("Status")}</th>
+                    <th className="p-3 text-right">{t("Date")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.recentSales.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="p-8 text-center text-slate-400">
-                        No transactions recorded yet.
+                        {t("No transactions recorded yet.")}
                       </td>
                     </tr>
                   ) : (
@@ -395,7 +416,7 @@ export default async function DashboardPage() {
                           <td className="p-3 font-semibold text-slate-900">#{sale.id}</td>
                           <td className="p-3">
                             <p className="font-medium text-slate-900">
-                              {sale.customer_name || "Walk-in Customer"}
+                              {sale.customer_name || t("Walk-in Customer")}
                             </p>
                             <p className="text-[11px] text-slate-400 font-mono">
                               {sale.customer_phone}
@@ -407,11 +428,11 @@ export default async function DashboardPage() {
                           <td className="p-3 text-right">
                             {hasDue ? (
                               <Badge variant="warning" size="sm" dot>
-                                Due {formatTaka(sale.due, settings)}
+                                {t("Due {amount}", { amount: formatTaka(sale.due, settings) })}
                               </Badge>
                             ) : (
                               <Badge variant="success" size="sm">
-                                Cleared
+                                {t("Cleared")}
                               </Badge>
                             )}
                           </td>
@@ -434,16 +455,16 @@ export default async function DashboardPage() {
             <div className="flex items-center justify-between border-b border-slate-100 p-4">
               <div>
                 <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-                  Inventory Velocity (30d)
+                  {t("Inventory Velocity (30d)")}
                 </h3>
-                <p className="text-xs text-slate-500">Stock run-out risk and velocity forecasting</p>
+                <p className="text-xs text-slate-500">{t("Stock run-out risk and velocity forecasting")}</p>
               </div>
               {permissions.stock.can_view ? (
                 <Link
                   href="/stock"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
                 >
-                  Stock Ledger
+                  {t("Stock Ledger")}
                   <ArrowRight size={13} />
                 </Link>
               ) : null}
@@ -453,17 +474,17 @@ export default async function DashboardPage() {
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                   <tr>
-                    <th className="p-3 text-left">Product</th>
-                    <th className="p-3 text-right">Sold</th>
-                    <th className="p-3 text-right">Stock</th>
-                    <th className="p-3 text-right">Risk Level</th>
+                    <th className="p-3 text-left">{t("Product")}</th>
+                    <th className="p-3 text-right">{t("Sold")}</th>
+                    <th className="p-3 text-right">{t("Stock")}</th>
+                    <th className="p-3 text-right">{t("Risk Level")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.productVelocity.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="p-8 text-center text-slate-400">
-                        No product velocity data available.
+                        {t("No product velocity data available.")}
                       </td>
                     </tr>
                   ) : (
@@ -474,16 +495,16 @@ export default async function DashboardPage() {
                             {item.name}
                           </p>
                           <p className="text-[10px] text-slate-400">
-                            {item.dailyVelocity} units/day
+                            {t("{quantity} a day", { quantity: formatQuantity(item.dailyVelocity, item.unit) })}
                           </p>
                         </td>
                         <td className="p-3 text-right tabular-nums font-semibold text-slate-700">
-                          {item.qty30d}
+                          {formatQuantity(item.qty30d)}
                         </td>
                         <td className="p-3 text-right tabular-nums font-semibold text-slate-900">
-                          {item.stock}
+                          {formatQuantity(item.stock)}
                         </td>
-                        <td className="p-3 text-right">{velocityRiskBadge(item.risk)}</td>
+                        <td className="p-3 text-right">{velocityRiskBadge(item.risk, t)}</td>
                       </tr>
                     ))
                   )}

@@ -1,9 +1,18 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { roundMoney } from "@/lib/money";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { listBranches } from "@/lib/server/branches";
 import { type BusinessRange, localTimeSql } from "@/lib/server/business-time";
 import { dbQuery } from "@/lib/server/db";
-import { type GroupBy, groupMetrics, loadDailyMetrics, marginPercent } from "@/lib/server/reports/ledger";
+import {
+  branchParams,
+  type GroupBy,
+  groupMetrics,
+  inBranch,
+  loadDailyMetrics,
+  marginPercent,
+  type ReportScope,
+} from "@/lib/server/reports/ledger";
 import type { SiteSettingsProfile } from "@/lib/server/site-settings";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
@@ -15,6 +24,7 @@ export const TEMPLATE_KEYS = [
   "customer",
   "profit",
   "payment",
+  "supplier",
 ] as const;
 
 export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
@@ -37,7 +47,7 @@ type Pagination = {
 };
 
 type Context = {
-  range: BusinessRange;
+  range: ReportScope;
   groupBy: GroupBy;
   page: number;
   pageSize: number;
@@ -51,7 +61,7 @@ type TemplateResult = {
   extraTables?: ReportTable[];
 };
 
-type Param = string | number | Date;
+type Param = string | number | Date | null;
 type AnyRow = RowDataPacket & Record<string, unknown>;
 
 const text = (value: unknown) => String(value ?? "");
@@ -91,7 +101,7 @@ async function queryPage(ctx: Context, sql: string, params: Param[], orderBy: st
 const monthOf = (column: string, range: BusinessRange) =>
   `DATE_FORMAT(${localTimeSql(column, range)}, '%Y-%m')`;
 
-/** Sales and refunds as separate rows, each on its own date. Takes start, end, start, end. */
+/** Sales and refunds as separate rows, each on its own date. Its values are movementParams. */
 const MOVEMENTS_SQL = `
   SELECT s.id AS sale_id, s.created_at AS happened_at, 'Sale' AS type,
          COALESCE(s.customer_name, s.customer_phone, 'Walk-in') AS customer_name,
@@ -103,7 +113,7 @@ const MOVEMENTS_SQL = `
          (SELECT SUM(si.net_total - si.buy_price * si.original_quantity)
           FROM sale_items si WHERE si.sale_id = s.id) AS profit
   FROM sales s
-  WHERE s.created_at >= ? AND s.created_at < ?
+  WHERE s.created_at >= ? AND s.created_at < ? AND ${inBranch("s.branch_id")}
   UNION ALL
   SELECT r.sale_id, r.created_at, 'Refund',
          COALESCE(s.customer_name, s.customer_phone, 'Walk-in'),
@@ -115,9 +125,10 @@ const MOVEMENTS_SQL = `
           FROM sale_refund_items ri WHERE ri.refund_id = r.id)
   FROM sale_refunds r
   INNER JOIN sales s ON s.id = r.sale_id
-  WHERE r.created_at >= ? AND r.created_at < ?`;
+  WHERE r.created_at >= ? AND r.created_at < ? AND ${inBranch("s.branch_id")}`;
 
-const twice = (range: BusinessRange) => [range.start, range.end, range.start, range.end];
+const scopeParams = (range: ReportScope) => [range.start, range.end, ...branchParams(range)];
+const movementParams = (range: ReportScope) => [...scopeParams(range), ...scopeParams(range)];
 
 function activePeriods(ctx: Context) {
   return groupMetrics(ctx.days, ctx.range, ctx.groupBy)
@@ -158,7 +169,7 @@ async function selling(ctx: Context): Promise<TemplateResult> {
   const { rows, pagination } = await queryPage(
     ctx,
     MOVEMENTS_SQL,
-    twice(ctx.range),
+    movementParams(ctx.range),
     "happened_at DESC, sale_id DESC, type ASC",
   );
 
@@ -201,9 +212,9 @@ async function due(ctx: Context): Promise<TemplateResult> {
      LEFT JOIN (
        SELECT sale_id, SUM(amount) AS collected FROM due_payments GROUP BY sale_id
      ) dp ON dp.sale_id = s.id
-     WHERE s.created_at >= ? AND s.created_at < ? AND s.due > 0
+     WHERE s.created_at >= ? AND s.created_at < ? AND ${inBranch("s.branch_id")} AND s.due > 0
      GROUP BY ${monthly ? "period_month, " : ""}c.id`,
-    [ctx.range.start, ctx.range.end],
+    scopeParams(ctx.range),
     `${monthly ? "period_month DESC, " : ""}latest_sale_at DESC, customer_id`,
   );
 
@@ -244,9 +255,9 @@ async function customer(ctx: Context): Promise<TemplateResult> {
             SUM(s.due) AS due_amount
      FROM sales s
      LEFT JOIN customers c ON c.id = s.customer_id
-     WHERE s.created_at >= ? AND s.created_at < ?
+     WHERE s.created_at >= ? AND s.created_at < ? AND ${inBranch("s.branch_id")}
      GROUP BY s.customer_id`,
-    [ctx.range.start, ctx.range.end],
+    scopeParams(ctx.range),
     "latest_sale_at DESC, customer_id",
   );
 
@@ -273,14 +284,22 @@ async function customer(ctx: Context): Promise<TemplateResult> {
 async function stock(ctx: Context): Promise<TemplateResult> {
   const monthly = ctx.groupBy === "month";
   const month = monthOf("sh.created_at", ctx.range);
-  const bounds = [ctx.range.start, ctx.range.end];
+  // Stock before and after belongs to one branch, so branches are never mixed in a row.
+  const showBranches = ctx.range.branchId === null && (await listBranches(true)).length > 1;
+  const withBranch = (columns: string[]) => [
+    columns[0],
+    ...(showBranches ? ["Branch"] : []),
+    ...columns.slice(1),
+  ];
+  const bounds = scopeParams(ctx.range);
   const edge = (column: string, direction: "ASC" | "DESC") =>
-    `CAST(SUBSTRING_INDEX(GROUP_CONCAT(sh.${column} ORDER BY sh.created_at ${direction}, sh.quantity_after ${direction === "ASC" ? "DESC" : "ASC"} SEPARATOR ','), ',', 1) AS SIGNED)`;
+    `CAST(SUBSTRING_INDEX(GROUP_CONCAT(sh.${column} ORDER BY sh.created_at ${direction}, sh.quantity_after ${direction === "ASC" ? "DESC" : "ASC"} SEPARATOR ','), ',', 1) AS DECIMAL(12,3))`;
 
   const { rows, pagination } = await queryPage(
     ctx,
     `SELECT ${monthly ? `${month} AS period_month,` : ""}
             sh.product_id,
+            MAX(b.name) AS branch_name,
             MAX(sh.product_name) AS product_name,
             MAX(sh.created_at) AS last_changed_at,
             ${edge("quantity_before", "ASC")} AS previous_stock,
@@ -289,25 +308,31 @@ async function stock(ctx: Context): Promise<TemplateResult> {
             SUM(sh.quantity_change) AS quantity_change,
             SUM(IF(sh.change_type = 'restock', sh.quantity_change, 0)) AS restock_units,
             -SUM(IF(sh.change_type = 'sale', sh.quantity_change, 0)) AS sale_units,
-            SUM(IF(sh.change_type = 'adjustment', sh.quantity_change, 0)) AS adjustment_units
+            SUM(IF(sh.change_type = 'adjustment', sh.quantity_change, 0)) AS adjustment_units,
+            SUM(IF(sh.change_type = 'transfer', sh.quantity_change, 0)) AS transfer_units
      FROM stock_history sh
-     WHERE sh.created_at >= ? AND sh.created_at < ?
-     GROUP BY ${monthly ? "period_month, " : ""}sh.product_id`,
+     LEFT JOIN branches b ON b.id = sh.branch_id
+     WHERE sh.created_at >= ? AND sh.created_at < ? AND ${inBranch("sh.branch_id")}
+     GROUP BY ${monthly ? "period_month, " : ""}sh.branch_id, sh.product_id`,
     bounds,
-    monthly ? "period_month DESC, product_name ASC" : "last_changed_at DESC, product_name ASC",
+    monthly
+      ? "period_month DESC, product_name ASC, branch_name"
+      : "last_changed_at DESC, product_name ASC, branch_name",
   );
 
   if (monthly) {
     const details = await dbQuery<AnyRow[]>(
       `SELECT ${month} AS period_month,
+              MAX(b.name) AS branch_name,
               MAX(sh.product_name) AS product_name,
               SUM(IF(sh.change_type = 'restock', sh.quantity_change, 0)) AS restock_units,
               SUM(IF(sh.change_type = 'adjustment', sh.quantity_change, 0)) AS adjustment_units,
               SUM(sh.change_type = 'restock') AS restock_entries,
               SUM(sh.change_type = 'adjustment') AS adjustment_entries
        FROM stock_history sh
-       WHERE sh.created_at >= ? AND sh.created_at < ? AND sh.change_type <> 'sale'
-       GROUP BY period_month, sh.product_id
+       LEFT JOIN branches b ON b.id = sh.branch_id
+       WHERE sh.created_at >= ? AND sh.created_at < ? AND ${inBranch("sh.branch_id")} AND sh.change_type IN ('restock', 'adjustment')
+       GROUP BY period_month, sh.branch_id, sh.product_id
        ORDER BY period_month DESC, product_name ASC
        LIMIT 500`,
       bounds,
@@ -318,24 +343,27 @@ async function stock(ctx: Context): Promise<TemplateResult> {
       table: {
         key: "stock-report",
         title: "Stock Report",
-        columns: ["Month", "Product", "Previous Stock", "Current Stock", "Restock Units", "Sold Units", "Adjustment Units"],
+        columns: withBranch(["Month", "Product", "Previous Stock", "Current Stock", "Restock Units", "Sold Units", "Adjustment Units", ...(showBranches ? ["Transfer Units"] : [])]),
         rows: rows.map((row) => ({
           Month: text(row.period_month),
+          Branch: text(row.branch_name),
           Product: text(row.product_name),
           "Previous Stock": count(row.previous_stock),
           "Current Stock": count(row.current_stock),
           "Restock Units": count(row.restock_units),
           "Sold Units": count(row.sale_units),
           "Adjustment Units": count(row.adjustment_units),
+          "Transfer Units": count(row.transfer_units),
         })),
       },
       extraTables: [
         {
           key: "stock-restock-adjustment",
           title: "Restock And Adjustment Details",
-          columns: ["Month", "Product", "Restock Units", "Adjustment Units", "Restock Entries", "Adjustment Entries"],
+          columns: withBranch(["Month", "Product", "Restock Units", "Adjustment Units", "Restock Entries", "Adjustment Entries"]),
           rows: details.map((row) => ({
             Month: text(row.period_month),
+            Branch: text(row.branch_name),
             Product: text(row.product_name),
             "Restock Units": count(row.restock_units),
             "Adjustment Units": count(row.adjustment_units),
@@ -348,10 +376,13 @@ async function stock(ctx: Context): Promise<TemplateResult> {
   }
 
   const details = await dbQuery<AnyRow[]>(
-    `SELECT created_at, product_name, change_type, quantity_change, quantity_before, quantity_after, note
-     FROM stock_history
-     WHERE created_at >= ? AND created_at < ? AND change_type <> 'sale'
-     ORDER BY created_at DESC, id DESC
+    `SELECT sh.created_at, b.name AS branch_name, sh.product_name, sh.change_type,
+            sh.quantity_change, sh.quantity_before, sh.quantity_after, sh.note
+     FROM stock_history sh
+     LEFT JOIN branches b ON b.id = sh.branch_id
+     WHERE sh.created_at >= ? AND sh.created_at < ? AND ${inBranch("sh.branch_id")}
+       AND sh.change_type <> 'sale'
+     ORDER BY sh.created_at DESC, sh.id DESC
      LIMIT 200`,
     bounds,
   );
@@ -361,9 +392,10 @@ async function stock(ctx: Context): Promise<TemplateResult> {
     table: {
       key: "stock-report",
       title: "Stock Report",
-      columns: ["Date", "Product", "Previous Stock", "Current Stock", "Change Type", "Change Units"],
+      columns: withBranch(["Date", "Product", "Previous Stock", "Current Stock", "Change Type", "Change Units"]),
       rows: rows.map((row) => ({
         Date: formatDateTime(row.last_changed_at as Date, ctx.settings),
+        Branch: text(row.branch_name),
         Product: text(row.product_name),
         "Previous Stock": count(row.previous_stock),
         "Current Stock": count(row.current_stock),
@@ -375,9 +407,10 @@ async function stock(ctx: Context): Promise<TemplateResult> {
       {
         key: "stock-restock-adjustment",
         title: "Restock And Adjustment Details",
-        columns: ["Date", "Product", "Change Type", "Change Units", "Previous Stock", "Current Stock", "Note"],
+        columns: withBranch(["Date", "Product", "Change Type", "Change Units", "Previous Stock", "Current Stock", "Note"]),
         rows: details.map((row) => ({
           Date: formatDateTime(row.created_at as Date, ctx.settings),
+          Branch: text(row.branch_name),
           Product: text(row.product_name),
           "Change Type": text(row.change_type),
           "Change Units": count(row.quantity_change),
@@ -391,7 +424,7 @@ async function stock(ctx: Context): Promise<TemplateResult> {
 }
 
 async function expense(ctx: Context): Promise<TemplateResult> {
-  const params = [ctx.range.from, ctx.range.to];
+  const params = [ctx.range.from, ctx.range.to, ...branchParams(ctx.range)];
 
   if (ctx.groupBy === "month") {
     const { rows, pagination } = await queryPage(
@@ -399,7 +432,7 @@ async function expense(ctx: Context): Promise<TemplateResult> {
       `SELECT DATE_FORMAT(expense_date, '%Y-%m') AS period_month, category,
               COUNT(*) AS entries, SUM(amount) AS total_amount
        FROM expenses
-       WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0
+       WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0 AND ${inBranch("branch_id")}
        GROUP BY period_month, category`,
       params,
       "period_month DESC, total_amount DESC, category",
@@ -425,7 +458,7 @@ async function expense(ctx: Context): Promise<TemplateResult> {
     ctx,
     `SELECT id, expense_date, title, category, amount, note, created_at
      FROM expenses
-     WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0`,
+     WHERE expense_date BETWEEN ? AND ? AND is_deleted = 0 AND ${inBranch("branch_id")}`,
     params,
     "expense_date DESC, created_at DESC, id",
   );
@@ -477,7 +510,7 @@ async function profit(ctx: Context): Promise<TemplateResult> {
   const { rows, pagination } = await queryPage(
     ctx,
     MOVEMENTS_SQL,
-    twice(ctx.range),
+    movementParams(ctx.range),
     "happened_at DESC, sale_id DESC, type ASC",
   );
 
@@ -535,9 +568,9 @@ async function payment(ctx: Context): Promise<TemplateResult> {
             SUM(p.amount) AS net_amount
      FROM payment_entries p
      LEFT JOIN users u ON u.id = p.created_by
-     WHERE p.created_at >= ? AND p.created_at < ?
+     WHERE p.created_at >= ? AND p.created_at < ? AND ${inBranch("p.branch_id")}
      GROUP BY period, p.created_by, p.method`,
-    [ctx.range.start, ctx.range.end],
+    scopeParams(ctx.range),
     "period DESC, staff_name ASC, created_by, method ASC",
   );
 
@@ -561,6 +594,52 @@ async function payment(ctx: Context): Promise<TemplateResult> {
   };
 }
 
+/** What came from each supplier, what was paid and what the shop still owes them. */
+async function supplier(ctx: Context): Promise<TemplateResult> {
+  const { rows, pagination } = await queryPage(
+    ctx,
+    `SELECT s.id, s.name, s.phone, s.due,
+            COALESCE(r.received, 0) AS received,
+            COALESCE(r.returned, 0) AS returned,
+            COALESCE(p.paid, 0) AS paid
+     FROM suppliers s
+     LEFT JOIN (
+       SELECT supplier_id,
+              SUM(IF(kind = 'receive', total, 0)) AS received,
+              SUM(IF(kind = 'return', total, 0)) AS returned
+       FROM purchase_receipts
+       WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}
+       GROUP BY supplier_id
+     ) r ON r.supplier_id = s.id
+     LEFT JOIN (
+       SELECT supplier_id, SUM(amount) AS paid
+       FROM supplier_payments
+       WHERE created_at >= ? AND created_at < ? AND ${inBranch("branch_id")}
+       GROUP BY supplier_id
+     ) p ON p.supplier_id = s.id
+     WHERE s.due <> 0 OR r.supplier_id IS NOT NULL OR p.supplier_id IS NOT NULL`,
+    movementParams(ctx.range),
+    "due DESC, name ASC, id",
+  );
+
+  return {
+    pagination,
+    table: {
+      key: "supplier-report",
+      title: "Supplier Report",
+      columns: ["Supplier", "Phone", "Received Amount", "Returned Amount", "Paid Amount", "Due Now Amount"],
+      rows: rows.map((row) => ({
+        Supplier: text(row.name),
+        Phone: text(row.phone),
+        "Received Amount": money(row.received),
+        "Returned Amount": money(row.returned),
+        "Paid Amount": money(row.paid),
+        "Due Now Amount": money(row.due),
+      })),
+    },
+  };
+}
+
 export const templateBuilders: Record<TemplateKey, (ctx: Context) => Promise<TemplateResult>> = {
   selling,
   due,
@@ -569,4 +648,5 @@ export const templateBuilders: Record<TemplateKey, (ctx: Context) => Promise<Tem
   customer,
   profit,
   payment,
+  supplier,
 };

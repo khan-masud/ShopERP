@@ -6,6 +6,7 @@ import { loyaltyPointsFor } from "@/lib/loyalty";
 import { roundMoney } from "@/lib/money";
 import { PAYMENT_METHODS } from "@/lib/payment-methods";
 import { priceRefund, type VatMode } from "@/lib/pricing";
+import { roundQuantity } from "@/lib/quantity";
 import { logAudit } from "@/lib/server/audit";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
@@ -17,16 +18,19 @@ import {
 } from "@/lib/server/idempotency";
 import { recordPayment } from "@/lib/server/payments";
 import { assertPermission } from "@/lib/server/permissions";
+import { positiveQuantitySchema } from "@/lib/server/products";
 import { cleanText, parseSaleId, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { shiftForMoney } from "@/lib/server/shifts";
+import { assertQuantityFits, changeStock, lockProducts } from "@/lib/server/stock";
 
 const refundSchema = z.object({
   items: z
     .array(
       z.object({
         sale_item_id: z.string().min(10).max(36),
-        quantity: z.number().int().positive("Refund quantity must be greater than 0"),
+        quantity: positiveQuantitySchema,
       }),
     )
     .min(1, "Select at least one item to refund")
@@ -39,6 +43,8 @@ const refundSchema = z.object({
 
 interface SaleRow extends RowDataPacket {
   id: number;
+  branch_id: string;
+  branch_name: string;
   customer_id: string | null;
   customer_phone: string | null;
   discount_amount: string;
@@ -65,11 +71,6 @@ interface SaleItemRow extends RowDataPacket {
   buy_price: string;
   sell_price: string;
   remaining_net: string;
-}
-
-interface ProductRow extends RowDataPacket {
-  id: string;
-  stock: number;
 }
 
 type RefundLine = {
@@ -148,12 +149,15 @@ export async function POST(
         }
       }
 
+      const shiftId = await shiftForMoney(conn, user);
+
       const [saleRows] = await conn.query<SaleRow[]>(
-        `SELECT id, customer_id, customer_phone, discount_amount, vat_mode, vat_amount, subtotal, total, paid, due
-         FROM sales
-         WHERE id = ?
-         LIMIT 1
-         FOR UPDATE`,
+        `SELECT s.id, s.branch_id, b.name AS branch_name, s.customer_id, s.customer_phone, s.discount_amount,
+                s.vat_mode, s.vat_amount, s.subtotal, s.total, s.paid, s.due
+         FROM sales s
+         INNER JOIN branches b ON b.id = s.branch_id
+         WHERE s.id = ?
+         FOR UPDATE OF s`,
         [saleId],
       );
 
@@ -162,11 +166,16 @@ export async function POST(
         throw new ApiError(404, "Sale not found");
       }
 
+      // The goods and the money come back to the counter that sold them.
+      if (sale.branch_id !== user.branch_id) {
+        throw new ApiError(409, `This sale was made in ${sale.branch_name}. Refund it there`);
+      }
+
       const requestedItemQuantities = new Map<string, number>();
       for (const item of payload.items) {
         requestedItemQuantities.set(
           item.sale_item_id,
-          (requestedItemQuantities.get(item.sale_item_id) ?? 0) + item.quantity,
+          roundQuantity((requestedItemQuantities.get(item.sale_item_id) ?? 0) + item.quantity),
         );
       }
 
@@ -237,7 +246,7 @@ export async function POST(
           product_name: row.product_name,
           quantity: requestedItemQuantities.get(row.id) ?? 0,
           quantity_before: row.quantity,
-          quantity_after: row.quantity - (requestedItemQuantities.get(row.id) ?? 0),
+          quantity_after: roundQuantity(row.quantity - (requestedItemQuantities.get(row.id) ?? 0)),
           gross_amount: price.lines[index].gross,
           refund_amount: price.lines[index].refund,
           net_amount: price.lines[index].net,
@@ -291,6 +300,8 @@ export async function POST(
         await recordPayment(conn, {
           kind: "refund",
           sourceId: refundId,
+          branchId: user.branch_id,
+          shiftId,
           saleId: sale.id,
           customerId: customer?.id ?? null,
           method: payload.method,
@@ -298,6 +309,12 @@ export async function POST(
           userId: user.id,
         });
       }
+
+      const products = await lockProducts(
+        conn,
+        refundLines.map((line) => line.product_id),
+        user.branch_id,
+      );
 
       for (const line of refundLines) {
         const matchingSaleItem = itemRowById.get(line.sale_item_id);
@@ -317,47 +334,24 @@ export async function POST(
           ],
         );
 
-        const [productRows] = await conn.query<ProductRow[]>(
-          `SELECT id, stock
-           FROM products
-           WHERE id = ?
-           LIMIT 1
-           FOR UPDATE`,
-          [line.product_id],
-        );
-
-        const product = productRows[0];
+        const product = products.get(line.product_id);
         if (!product) {
           throw new ApiError(404, `Product ${line.product_name} no longer exists`);
         }
 
-        const quantityBefore = Number(product.stock ?? 0);
-        const quantityAfter = quantityBefore + line.quantity;
+        // Everything that is left can always come back, whatever the product is set to now.
+        if (line.quantity_after > 0) {
+          assertQuantityFits(product, line.quantity);
+        }
 
-        await conn.execute(
-          `UPDATE products
-           SET stock = ?, updated_at = NOW()
-           WHERE id = ?`,
-          [quantityAfter, product.id],
-        );
-
-        await conn.execute(
-          `INSERT INTO stock_history (
-            id, product_id, product_name, change_type,
-            quantity_change, quantity_before, quantity_after,
-            note, created_by, created_at
-          ) VALUES (?, ?, ?, 'adjustment', ?, ?, ?, ?, ?, NOW())`,
-          [
-            randomUUID(),
-            line.product_id,
-            line.product_name,
-            line.quantity,
-            quantityBefore,
-            quantityAfter,
-            `Refund for sale #${sale.id}`,
-            user.id,
-          ],
-        );
+        await changeStock(conn, {
+          product,
+          branchId: user.branch_id,
+          type: "adjustment",
+          change: line.quantity,
+          note: `Refund for sale #${sale.id}`,
+          userId: user.id,
+        });
 
         await conn.execute(
           `INSERT INTO sale_refund_items (

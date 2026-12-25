@@ -18,12 +18,19 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
+import { useSession } from "@/components/providers/SessionProvider";
+import { ShiftNotice } from "@/components/shifts/ShiftNotice";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { printHtml } from "@/lib/html";
-import { createIdempotencyKeys } from "@/lib/idempotency-key";
+import { ApiRequestError, callApi, ConnectionError } from "@/lib/api";
+import { createIdempotencyKeys, saleNumber } from "@/lib/idempotency-key";
+import { findProducts, type PosProduct } from "@/lib/offline/catalog";
+import { saveOfflineSale } from "@/lib/offline/sales";
+import { formatQuantity, parseQuantity, roundQuantity } from "@/lib/quantity";
 import { roundMoney } from "@/lib/money";
 import { PAYMENT_METHODS, paymentMethodLabel, type PaymentMethod } from "@/lib/payment-methods";
 import { priceSale, type VatMode } from "@/lib/pricing";
@@ -40,31 +47,10 @@ type CustomerSearchResult = {
   loyalty_points: number;
 };
 
-type Product = {
-  id: string;
-  name: string;
-  category: string;
-  sku: string;
-  sell_price: string;
-  stock: number;
-  min_stock: number;
-};
-
 type CartItem = {
-  product: Product;
+  product: PosProduct;
   quantity: number;
   addedAt: number;
-};
-
-type ProductsApiResponse = {
-  products: Product[];
-  categories: string[];
-  pagination: {
-    page: number;
-    page_size: number;
-    total_count: number;
-    total_pages: number;
-  };
 };
 
 type CheckoutLineItem = {
@@ -111,6 +97,8 @@ type HeldSale = { id: string; heldAt: string; draft: SaleDraft };
 const DRAFT_KEY = "shoperp.pos.draft";
 const HELD_KEY = "shoperp.pos.held";
 const MAX_HELD_SALES = 20;
+/** A customer is waiting, so after this the sale is kept on the device and sent later. */
+const CHECKOUT_TIMEOUT_MS = 20_000;
 
 const emptyDraft = (): SaleDraft => ({
   cart: {},
@@ -146,22 +134,12 @@ function parseNonNegativeNumberInput(value: string) {
   return parsed;
 }
 
-async function requestProducts(params: URLSearchParams) {
-  const res = await fetch(`/api/products?${params.toString()}`, { cache: "no-store" });
-  const payload = (await res.json()) as {
-    success: boolean;
-    data?: ProductsApiResponse;
-    message?: string;
-  };
-
-  if (!res.ok || !payload.success || !payload.data) {
-    throw new Error(payload.message ?? "Failed to load products");
-  }
-
-  return payload.data;
-}
-
-function toReceipt(sale: CheckoutSuccessResponse, customerName: string | null): ReceiptData {
+function toReceipt(
+  sale: CheckoutSuccessResponse,
+  customerName: string | null,
+  products: PosProduct[],
+): ReceiptData {
+  const units = new Map(products.map((product) => [product.id, product.unit]));
   return {
     saleId: sale.sale_id,
     date: new Date().toISOString(),
@@ -169,6 +147,7 @@ function toReceipt(sale: CheckoutSuccessResponse, customerName: string | null): 
     customerPhone: sale.customer_phone,
     items: sale.items.map((item) => ({
       name: item.product_name,
+      unit: units.get(item.product_id),
       quantity: item.quantity,
       price: item.sell_price,
       total: item.total,
@@ -185,24 +164,6 @@ function toReceipt(sale: CheckoutSuccessResponse, customerName: string | null): 
     due: sale.due,
     change: sale.change,
   };
-}
-
-async function fetchProducts(search: string, category: string, page: number, pageSize: number) {
-  const params = new URLSearchParams();
-  const searchQuery = search.trim();
-
-  if (searchQuery) params.set("q", searchQuery);
-  if (category && category !== "All") params.set("category", category);
-  params.set("sort", "top_selling");
-
-  if (!searchQuery && (!category || category === "All")) {
-    params.set("inStockOnly", "1");
-  }
-
-  params.set("page", String(page));
-  params.set("pageSize", String(pageSize));
-
-  return requestProducts(params);
 }
 
 const fieldClass =
@@ -225,6 +186,46 @@ function SummaryRow({
   );
 }
 
+/** Takes the quantity when typing is finished, so "0." on the way to 0.25 is no problem. */
+function QuantityInput({ item, onChange }: { item: CartItem; onChange: (quantity: number) => void }) {
+  const t = useT();
+  const [text, setText] = useState(String(item.quantity));
+  const { product } = item;
+
+  function finish() {
+    const quantity = parseQuantity(text, product.allow_fraction === 1);
+    if (quantity === null || quantity <= 0) {
+      setText(String(item.quantity));
+      return;
+    }
+
+    if (quantity > product.stock) {
+      toast.error(t("Only {quantity} of {name} in stock", { quantity: formatQuantity(product.stock, product.unit), name: product.name }));
+    }
+    const next = Math.min(quantity, product.stock);
+    setText(String(next));
+    onChange(next);
+  }
+
+  return (
+    <input
+      type="number"
+      inputMode="decimal"
+      min={0}
+      step={product.allow_fraction ? 0.001 : 1}
+      aria-label={t("Quantity of {name}", { name: product.name })}
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+      onFocus={(event) => event.target.select()}
+      onBlur={finish}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") finish();
+      }}
+      className="h-6 w-14 text-center text-xs font-semibold tabular-nums text-slate-900 focus:outline-none"
+    />
+  );
+}
+
 /** The saved sale is only in this browser, so the counter is drawn there and not on the server. */
 export default function POSPage() {
   const isInBrowser = useSyncExternalStore(
@@ -237,6 +238,7 @@ export default function POSPage() {
 }
 
 function SaleCounter() {
+  const t = useT();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -248,7 +250,9 @@ function SaleCounter() {
   }));
   const [heldSales, setHeldSales] = useState<HeldSale[]>(() => readStored<HeldSale[]>(HELD_KEY, []));
   const [showHeldSales, setShowHeldSales] = useState(false);
-  const [requestKeys] = useState(() => createIdempotencyKeys("checkout"));
+  const [requestKeys] = useState(() => createIdempotencyKeys("checkout", saleNumber));
+  const { user, can } = useSession();
+  const branchId = user.branch_id;
   const searchRef = useRef<HTMLInputElement>(null);
   const isScanning = useRef(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerSearchResult | null>(null);
@@ -268,7 +272,7 @@ function SaleCounter() {
     setDraft((prev) => ({ ...prev, cart: update(prev.cart) }));
   }
 
-  function applyLatest(items: SaleDraft["cart"], products: Product[]) {
+  function applyLatest(items: SaleDraft["cart"], products: PosProduct[]) {
     const ids = Object.keys(items);
     const latest = new Map(products.map((item) => [item.id, item]));
 
@@ -285,7 +289,7 @@ function SaleCounter() {
 
     const missing = ids.filter((id) => (latest.get(id)?.stock ?? 0) <= 0);
     if (missing.length > 0) {
-      toast.error(`No longer in stock: ${missing.map((id) => items[id].product.name).join(", ")}`);
+      toast.error(t("No longer in stock: {missing}", { missing: missing.map((id) => items[id].product.name).join(", ") }));
     }
   }
 
@@ -294,9 +298,9 @@ function SaleCounter() {
     const ids = Object.keys(items);
     if (ids.length === 0) return;
 
-    requestProducts(new URLSearchParams({ ids: ids.join(","), pageSize: "200" }))
+    findProducts(branchId, { ids, page: 1, pageSize: 200 })
       .then(({ products }) => applyLatest(items, products))
-      .catch((error: Error) => toast.error(error.message));
+      .catch((error: Error) => toast.error(t(error.message)));
   }
 
   const refreshRestoredCart = useEffectEvent(() => refreshCart(cart));
@@ -323,19 +327,19 @@ function SaleCounter() {
 
   function holdSale() {
     if (heldSales.length >= MAX_HELD_SALES) {
-      toast.error(`Finish a held sale first. Up to ${MAX_HELD_SALES} can wait`);
+      toast.error(t("Finish a held sale first. Up to {limit} can wait", { limit: MAX_HELD_SALES }));
       return;
     }
 
     const now = new Date();
     setHeldSales((prev) => [...prev, { id: String(now.getTime()), heldAt: now.toISOString(), draft }]);
     clearSale();
-    toast.success("Sale put on hold");
+    toast.success(t("Sale put on hold"));
   }
 
   function resumeSale(held: HeldSale) {
     if (cartItems.length > 0) {
-      toast.error("Finish or hold the current sale first");
+      toast.error(t("Finish or hold the current sale first"));
       return;
     }
 
@@ -401,9 +405,17 @@ function SaleCounter() {
     updateDraft({ phone: "", name: "", address: "" });
   }
 
-  const { data: productsData, isLoading } = useQuery({
-    queryKey: ["pos-products", search, selectedCategory, productPage, productPageSize],
-    queryFn: () => fetchProducts(search, selectedCategory, productPage, productPageSize),
+  const category = selectedCategory === "All" ? undefined : selectedCategory;
+  const { data: productsData, isLoading, error: productsError } = useQuery({
+    queryKey: ["pos-products", branchId, search, category, productPage, productPageSize],
+    queryFn: () =>
+      findProducts(branchId, {
+        text: search,
+        category,
+        inStockOnly: !search.trim() && !category,
+        page: productPage,
+        pageSize: productPageSize,
+      }),
   });
 
   const products = productsData?.products ?? [];
@@ -464,19 +476,17 @@ function SaleCounter() {
 
     isScanning.current = true;
     try {
-      const { products: found } = await requestProducts(
-        new URLSearchParams({ q: cleanCode, pageSize: "50" }),
-      );
+      const { products: found } = await findProducts(branchId, { text: cleanCode, page: 1, pageSize: 50 });
       const exact = found.find((item) => item.sku.toLowerCase() === cleanCode.toLowerCase());
       const product = exact ?? (found.length === 1 ? found[0] : undefined);
 
       if (!product) {
-        toast.error(found.length ? "More than one product matches. Choose one" : `No product with code ${cleanCode}`);
+        toast.error(found.length ? t("More than one product matches. Choose one") : t("No product with code {code}", { code: cleanCode }));
         return;
       }
 
       if (product.stock <= 0) {
-        toast.error(`${product.name} is out of stock`);
+        toast.error(t("{name} is out of stock", { name: product.name }));
         return;
       }
 
@@ -484,24 +494,24 @@ function SaleCounter() {
       setSearch("");
       setProductPage(1);
     } catch (error) {
-      toast.error((error as Error).message);
+      toast.error(t((error as Error).message));
     } finally {
       isScanning.current = false;
     }
   }
 
-  function addToCart(product: Product) {
+  function addToCart(product: PosProduct) {
     if (product.stock <= 0) return;
 
     if ((cart[product.id]?.quantity ?? 0) >= product.stock) {
-      toast.error(`Only ${product.stock} of ${product.name} in stock`);
+      toast.error(t("Only {quantity} of {name} in stock", { quantity: formatQuantity(product.stock, product.unit), name: product.name }));
       return;
     }
 
     setCart((prev) => {
       const existing = prev[product.id];
       const currentQty = existing?.quantity ?? 0;
-      const nextQty = Math.min(currentQty + 1, product.stock);
+      const nextQty = Math.min(roundQuantity(currentQty + 1), product.stock);
       return {
         ...prev,
         [product.id]: {
@@ -534,73 +544,114 @@ function SaleCounter() {
     });
   }
 
-  function updateQtyFromInput(productId: string, rawQty: string) {
-    if (rawQty.trim() === "") return;
-    const parsed = Number(rawQty);
-    if (!Number.isFinite(parsed)) return;
-    updateQty(productId, Math.floor(parsed));
+
+  async function checkout(): Promise<ReceiptData> {
+    const sale = {
+      customer_phone: customerPhone.trim() || null,
+      customer_name: customerName.trim() || null,
+      customer_address: customerAddress.trim() || null,
+      discount_amount: price.discountAmount,
+      payments: paymentParts,
+      expected_total: total,
+      note: draft.note.trim() || null,
+      items: cartItems.map((item) => ({
+        product_id: item.product.id,
+        quantity: item.quantity,
+        unit_price: Number(item.product.sell_price),
+      })),
+    };
+    const ref = requestKeys.keyFor(JSON.stringify(sale));
+    const request = { ...sale, client_ref: ref };
+
+    try {
+      const saved = await callApi<CheckoutSuccessResponse>("/api/sales/checkout", {
+        method: "POST",
+        body: request,
+        idempotencyKey: ref,
+        timeoutMs: CHECKOUT_TIMEOUT_MS,
+      });
+      if (saved.below_cost) {
+        toast(t("This sale was below the buying price"), { icon: "⚠️" });
+      }
+      return toReceipt(saved, sale.customer_name, cartItems.map((item) => item.product));
+    } catch (error) {
+      if (!(error instanceof ConnectionError)) throw error;
+
+      // The number stays the same, so a sale that did reach the server is not saved again.
+      const receipt = offlineReceipt(ref);
+      await saveOfflineSale({
+        ref,
+        user_id: user.id,
+        user_name: user.name,
+        branch_id: branchId,
+        sold_at: receipt.date,
+        request,
+        receipt,
+      }).catch(() => {
+        throw new Error("There is no connection, and this browser cannot keep the sale. Write it down");
+      });
+      return receipt;
+    }
+  }
+
+  function offlineReceipt(ref: string): ReceiptData {
+    return {
+      saleId: null,
+      clientRef: ref,
+      date: new Date().toISOString(),
+      customerName: customerName.trim() || null,
+      customerPhone: customerPhone.trim() || null,
+      items: cartItems.map((item) => ({
+        name: item.product.name,
+        unit: item.product.unit,
+        quantity: item.quantity,
+        price: Number(item.product.sell_price),
+        total: roundMoney(Number(item.product.sell_price) * item.quantity),
+      })),
+      subtotal: price.subtotal,
+      discount: price.discountAmount,
+      vatPercent: settings.vat_percent,
+      vatMode: settings.vat_mode,
+      vat: price.vatAmount,
+      rounding: price.roundingAmount,
+      total,
+      payments: paymentParts.map((part) => ({
+        method: part.method,
+        amount: part.method === "cash" ? roundMoney(part.amount - change) : part.amount,
+      })),
+      paid: roundMoney(paidAmount - change),
+      due,
+      change,
+    };
   }
 
   const checkoutMutation = useMutation({
-    mutationFn: async () => {
-      const body = JSON.stringify({
-        customer_phone: customerPhone.trim() || null,
-        customer_name: customerName.trim() || null,
-        customer_address: customerAddress.trim() || null,
-        discount_amount: price.discountAmount,
-        payments: paymentParts,
-        expected_total: total,
-        note: draft.note.trim() || null,
-        items: cartItems.map((item) => ({
-          product_id: item.product.id,
-          quantity: item.quantity,
-        })),
-      });
-
-      const res = await fetch("/api/sales/checkout", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": requestKeys.keyFor(body),
-        },
-        body,
-      });
-
-      const payload = (await res.json()) as {
-        success: boolean;
-        message?: string;
-        data?: CheckoutSuccessResponse;
-      };
-
-      if (!res.ok || !payload.success || !payload.data) {
-        if (res.status === 409 || res.status === 400 || res.status === 404) {
-          refreshCart(cart);
-        }
-        throw new Error(payload.message ?? "Checkout failed");
-      }
-
-      return payload.data;
-    },
-    onSuccess: (data) => {
+    mutationFn: checkout,
+    onSuccess: (receipt) => {
       requestKeys.clear();
-      toast.success(`Sale #${data.sale_id} completed`);
-      if (data.below_cost) {
-        toast("This sale was below the buying price", { icon: "⚠️" });
-      }
-
-      setCheckoutSummary(toReceipt(data, customerName.trim() || null));
+      toast.success(
+        receipt.saleId === null
+          ? t("Sale kept on this device. It is sent when the connection is back")
+          : t("Sale #{saleId} completed", { saleId: receipt.saleId }),
+      );
+      setCheckoutSummary(receipt);
       clearSale();
       void queryClient.invalidateQueries({ queryKey: ["pos-products"] });
       void queryClient.invalidateQueries({ queryKey: ["products"] });
+      void queryClient.invalidateQueries({ queryKey: ["shifts"] });
     },
     onError: (error: Error) => {
-      toast.error(error.message);
+      if (error instanceof ApiRequestError && [400, 404, 409].includes(error.status)) {
+        refreshCart(cart);
+        void queryClient.invalidateQueries({ queryKey: ["shifts"] });
+      }
+      toast.error(t(error.message));
     },
   });
 
   function handlePrintSlip() {
-    if (checkoutSummary && !printHtml(buildReceiptHtml(checkoutSummary))) {
-      toast.error("This browser cannot print the receipt");
+    if (checkoutSummary && !printHtml(buildReceiptHtml(checkoutSummary, t))) {
+      toast.error(t("This browser cannot print the receipt"));
     }
   }
 
@@ -609,12 +660,12 @@ function SaleCounter() {
 
     const cash = paymentParts.find((part) => part.method === "cash")?.amount ?? 0;
     if (roundMoney(paidAmount - cash) > total) {
-      toast.error("Only cash can be more than the bill");
+      toast.error(t("Only cash can be more than the bill"));
       return;
     }
 
     if (due > 0 && !customerPhone.trim()) {
-      toast.error("Enter the full payment, or add the customer's phone number to sell on due");
+      toast.error(t("Enter the full payment, or add the customer's phone number to sell on due"));
       return;
     }
 
@@ -632,6 +683,13 @@ function SaleCounter() {
   }
 
   return (
+    <div className="space-y-4">
+    {can("shifts", "add") ? <ShiftNotice /> : null}
+    {productsData?.saved_at ? (
+      <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+        {t("No connection. You can keep selling. Prices and stock are from {date}.", { date: formatDateTime(productsData.saved_at) })}
+      </p>
+    ) : null}
     <div className="grid gap-6 xl:grid-cols-12">
       {/* Left: Product Catalog */}
       <section className="space-y-4 xl:col-span-7">
@@ -643,8 +701,8 @@ function SaleCounter() {
               type="text"
               ref={searchRef}
               autoFocus
-              aria-label="Search product by name, or scan a barcode"
-              placeholder="Search by name, or scan a barcode..."
+              aria-label={t("Search product by name, or scan a barcode")}
+              placeholder={t("Search by name, or scan a barcode...")}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -665,7 +723,7 @@ function SaleCounter() {
                   setSearch("");
                   setProductPage(1);
                 }}
-                aria-label="Clear search"
+                aria-label={t("Clear search")}
                 className="absolute right-2.5 top-2.5 rounded-md p-1 text-slate-400 hover:text-slate-600"
               >
                 <X size={14} />
@@ -691,7 +749,7 @@ function SaleCounter() {
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
                   }`}
                 >
-                  {cat}
+                  {cat === "All" ? t("All") : cat}
                 </button>
               );
             })}
@@ -702,16 +760,20 @@ function SaleCounter() {
         <Card className="p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Products Available ({productsPagination.total_count})
+              {t("Products Available ({totalCount})", { totalCount: productsPagination.total_count })}
             </h2>
-            {isLoading ? <span className="text-xs text-slate-400">Loading catalog...</span> : null}
+            {isLoading ? <span className="text-xs text-slate-400">{t("Loading catalog...")}</span> : null}
           </div>
 
           {products.length === 0 && !isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <ShoppingCart size={32} className="text-slate-300 mb-2" />
-              <p className="text-sm font-medium text-slate-700">No products found</p>
-              <p className="text-xs text-slate-400">Try adjusting your search or category filter</p>
+              <p className="text-sm font-medium text-slate-700">
+                {productsError ? t(productsError.message) : t("No products found")}
+              </p>
+              {productsError ? null : (
+                <p className="text-xs text-slate-400">{t("Try adjusting your search or category filter")}</p>
+              )}
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -740,8 +802,8 @@ function SaleCounter() {
                           {product.name}
                         </p>
                         {inCart > 0 ? (
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">
-                            {inCart}
+                          <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white">
+                            {formatQuantity(inCart)}
                           </span>
                         ) : null}
                       </div>
@@ -754,15 +816,15 @@ function SaleCounter() {
                       </span>
                       {isOutOfStock ? (
                         <Badge variant="danger" size="sm">
-                          Stock Out
+                          {t("Stock Out")}
                         </Badge>
                       ) : isLowStock ? (
                         <Badge variant="warning" size="sm" dot>
-                          {product.stock} left
+                          {t("{quantity} left", { quantity: formatQuantity(product.stock, product.unit) })}
                         </Badge>
                       ) : (
                         <span className="text-[11px] text-slate-500 tabular-nums">
-                          {product.stock} in stock
+                          {t("{quantity} in stock", { quantity: formatQuantity(product.stock, product.unit) })}
                         </span>
                       )}
                     </div>
@@ -775,7 +837,7 @@ function SaleCounter() {
           {/* Pagination Controls */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
             <span>
-              Page {productsPagination.page} of {productsPagination.total_pages}
+              {t("Page {page} of {totalPages}", { page: productsPagination.page, totalPages: productsPagination.total_pages })}
             </span>
 
             <div className="flex items-center gap-1.5">
@@ -786,7 +848,7 @@ function SaleCounter() {
                 disabled={productsPagination.page <= 1}
               >
                 <ChevronLeft size={14} />
-                Prev
+                {t("Prev")}
               </Button>
               <Button
                 size="xs"
@@ -796,7 +858,7 @@ function SaleCounter() {
                 }
                 disabled={productsPagination.page >= productsPagination.total_pages}
               >
-                Next
+                {t("Next")}
                 <ChevronRight size={14} />
               </Button>
             </div>
@@ -810,7 +872,7 @@ function SaleCounter() {
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
               <Receipt size={18} className="text-slate-700" />
-              <h3 className="text-sm font-semibold tracking-tight text-slate-900">Current Order</h3>
+              <h3 className="text-sm font-semibold tracking-tight text-slate-900">{t("Current Order")}</h3>
             </div>
             <div className="flex items-center gap-3">
               {heldSales.length > 0 ? (
@@ -819,7 +881,7 @@ function SaleCounter() {
                   onClick={() => setShowHeldSales(true)}
                   className="text-xs font-medium text-blue-600 hover:text-blue-700"
                 >
-                  Held ({heldSales.length})
+                  {t("Held ({count})", { count: heldSales.length })}
                 </button>
               ) : null}
               {cartItems.length > 0 ? (
@@ -829,14 +891,14 @@ function SaleCounter() {
                     onClick={holdSale}
                     className="text-xs font-medium text-slate-600 hover:text-slate-900"
                   >
-                    Hold
+                    {t("Hold")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setCart(() => ({}))}
                     className="text-xs font-medium text-rose-600 hover:text-rose-700"
                   >
-                    Clear Cart
+                    {t("Clear Cart")}
                   </button>
                 </>
               ) : null}
@@ -848,7 +910,7 @@ function SaleCounter() {
             <div className="relative" ref={customerDropdownRef}>
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-medium text-slate-600">
-                  Customer Phone <span className="text-slate-400">(needed for due)</span>
+                  {t("Customer Phone")} <span className="text-slate-400">{t("(needed for due)")}</span>
                 </label>
                 {selectedCustomer ? (
                   <button
@@ -856,7 +918,7 @@ function SaleCounter() {
                     onClick={handleClearCustomer}
                     className="text-[10px] font-medium text-slate-400 hover:text-rose-600 transition-colors"
                   >
-                    Clear Customer
+                    {t("Clear Customer")}
                   </button>
                 ) : null}
               </div>
@@ -871,7 +933,7 @@ function SaleCounter() {
                       setShowCustomerDropdown(true);
                     }
                   }}
-                  placeholder="Leave empty for walk-in"
+                  placeholder={t("Leave empty for walk-in")}
                   className="h-9 w-full rounded-lg border border-slate-300/80 bg-white px-3 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                 />
                 {isSearchingCustomer ? (
@@ -891,19 +953,19 @@ function SaleCounter() {
                   {isSearchingCustomer ? (
                     <div className="flex items-center gap-2 p-3 text-xs text-slate-500">
                       <Loader2 size={13} className="animate-spin text-blue-600" />
-                      <span>Searching customer database...</span>
+                      <span>{t("Searching customer database...")}</span>
                     </div>
                   ) : customerSearchResults.length === 0 ? (
                     <div className="p-3 text-center">
-                      <p className="text-xs font-medium text-slate-700">No registered customer found</p>
+                      <p className="text-xs font-medium text-slate-700">{t("No registered customer found")}</p>
                       <p className="text-[10px] text-slate-400 mt-0.5">
-                        New profile will be registered automatically on checkout
+                        {t("New profile will be registered automatically on checkout")}
                       </p>
                     </div>
                   ) : (
                     <div className="space-y-1">
                       <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        Existing Customers ({customerSearchResults.length})
+                        {t("Existing Customers ({count})", { count: customerSearchResults.length })}
                       </p>
                       {customerSearchResults.map((cust) => {
                         const dueAmount = Number(cust.due ?? 0);
@@ -926,7 +988,7 @@ function SaleCounter() {
                                     </span>
                                   ) : (
                                     <span className="text-[11px] italic text-slate-400">
-                                      (No name saved)
+                                      {t("(No name saved)")}
                                     </span>
                                   )}
                                 </div>
@@ -940,23 +1002,23 @@ function SaleCounter() {
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {cust.type === "VIP" ? (
                                   <Badge variant="purple" size="sm">
-                                    VIP
+                                    {t("VIP")}
                                   </Badge>
                                 ) : cust.type === "Wholesale" ? (
                                   <Badge variant="info" size="sm">
-                                    Wholesale
+                                    {t("Wholesale")}
                                   </Badge>
                                 ) : null}
 
                                 {dueAmount > 0 ? (
                                   <Badge variant="danger" size="sm">
-                                    Due {formatTaka(dueAmount)}
+                                    {t("Due {amount}", { amount: formatTaka(dueAmount) })}
                                   </Badge>
                                 ) : null}
 
                                 {cust.loyalty_points > 0 ? (
                                   <Badge variant="success" size="sm">
-                                    ★ {cust.loyalty_points} pts
+                                    {t("★ {loyaltyPoints} pts", { loyaltyPoints: cust.loyalty_points })}
                                   </Badge>
                                 ) : null}
                               </div>
@@ -975,19 +1037,19 @@ function SaleCounter() {
                   <div className="flex items-center gap-1.5">
                     <UserCheck size={14} className="text-emerald-600 shrink-0" />
                     <span className="font-semibold">{selectedCustomer.name || selectedCustomer.phone}</span>
-                    <span className="text-[10px] text-emerald-700">({selectedCustomer.type})</span>
+                    <span className="text-[10px] text-emerald-700">({t(selectedCustomer.type)})</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px]">
                     {Number(selectedCustomer.due) > 0 ? (
                       <span className="font-semibold text-rose-700">
-                        Due: {formatTaka(selectedCustomer.due)}
+                        {t("Due: {amount}", { amount: formatTaka(selectedCustomer.due) })}
                       </span>
                     ) : (
-                      <span className="text-emerald-700">No Dues</span>
+                      <span className="text-emerald-700">{t("No Dues")}</span>
                     )}
                     <span className="text-slate-300">•</span>
                     <span className="font-semibold text-emerald-700">
-                      ★ {selectedCustomer.loyalty_points} pts
+                      {t("★ {loyaltyPoints} pts", { loyaltyPoints: selectedCustomer.loyalty_points })}
                     </span>
                   </div>
                 </div>
@@ -996,24 +1058,24 @@ function SaleCounter() {
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label htmlFor="pos-customer-name" className="text-[11px] font-medium text-slate-600">Customer Name</label>
+                <label htmlFor="pos-customer-name" className="text-[11px] font-medium text-slate-600">{t("Customer Name")}</label>
                 <input
                   id="pos-customer-name"
                   type="text"
                   value={customerName}
                   onChange={(e) => updateDraft({ name: e.target.value })}
-                  placeholder="Optional"
+                  placeholder={t("Optional")}
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300/80 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                 />
               </div>
               <div>
-                <label htmlFor="pos-address-location" className="text-[11px] font-medium text-slate-600">Address / Location</label>
+                <label htmlFor="pos-address-location" className="text-[11px] font-medium text-slate-600">{t("Address / Location")}</label>
                 <input
                   id="pos-address-location"
                   type="text"
                   value={customerAddress}
                   onChange={(e) => updateDraft({ address: e.target.value })}
-                  placeholder="Optional"
+                  placeholder={t("Optional")}
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300/80 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                 />
               </div>
@@ -1025,8 +1087,8 @@ function SaleCounter() {
             {cartItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-8 text-center">
                 <ShoppingCart size={24} className="text-slate-300 mb-1" />
-                <p className="text-xs text-slate-500">Cart is empty</p>
-                <p className="text-[11px] text-slate-400">Click on products to add</p>
+                <p className="text-xs text-slate-500">{t("Cart is empty")}</p>
+                <p className="text-[11px] text-slate-400">{t("Click on products to add")}</p>
               </div>
             ) : (
               cartItems.map((item) => (
@@ -1039,7 +1101,7 @@ function SaleCounter() {
                       {item.product.name}
                     </p>
                     <p className="text-[11px] text-slate-500 tabular-nums">
-                      {formatTaka(item.product.sell_price)} / unit
+                      {formatTaka(item.product.sell_price)} / {item.product.unit}
                     </p>
                   </div>
 
@@ -1047,39 +1109,36 @@ function SaleCounter() {
                     <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white shadow-2xs">
                       <button
                         type="button"
-                        onClick={() => updateQty(item.product.id, item.quantity - 1)}
+                        onClick={() => updateQty(item.product.id, roundQuantity(item.quantity - 1))}
                         className="p-1 text-slate-500 hover:text-slate-800"
-                        aria-label="Decrease quantity"
+                        aria-label={t("Decrease quantity")}
                       >
                         <Minus size={13} />
                       </button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={item.product.stock}
-                        value={item.quantity}
-                        onChange={(e) => updateQtyFromInput(item.product.id, e.target.value)}
-                        className="h-6 w-10 text-center text-xs font-semibold tabular-nums text-slate-900 focus:outline-none"
+                      <QuantityInput
+                        key={item.quantity}
+                        item={item}
+                        onChange={(quantity) => updateQty(item.product.id, quantity)}
                       />
                       <button
                         type="button"
-                        onClick={() => updateQty(item.product.id, item.quantity + 1)}
+                        onClick={() => updateQty(item.product.id, roundQuantity(item.quantity + 1))}
                         className="p-1 text-slate-500 hover:text-slate-800"
-                        aria-label="Increase quantity"
+                        aria-label={t("Increase quantity")}
                       >
                         <Plus size={13} />
                       </button>
                     </div>
 
                     <p className="w-16 text-right text-xs font-bold tabular-nums text-slate-900">
-                      {formatTaka(Number(item.product.sell_price) * item.quantity)}
+                      {formatTaka(roundMoney(Number(item.product.sell_price) * item.quantity))}
                     </p>
 
                     <button
                       type="button"
                       onClick={() => updateQty(item.product.id, 0)}
                       className="text-slate-400 hover:text-rose-600"
-                      aria-label="Remove item"
+                      aria-label={t("Remove item")}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -1093,7 +1152,7 @@ function SaleCounter() {
           <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
             <div>
               <label htmlFor="pos-discount" className="text-[11px] font-medium text-slate-600">
-                Discount ({settings.currency_symbol})
+                {t("Discount ({currencySymbol})", { currencySymbol: settings.currency_symbol })}
               </label>
               <input
                 id="pos-discount"
@@ -1110,7 +1169,7 @@ function SaleCounter() {
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-medium text-slate-600">
-                  Payment ({settings.currency_symbol})
+                  {t("Payment ({currencySymbol})", { currencySymbol: settings.currency_symbol })}
                 </span>
                 {draft.payments.length < PAYMENT_METHODS.length ? (
                   <button
@@ -1122,7 +1181,7 @@ function SaleCounter() {
                     }}
                     className="text-[10px] font-semibold text-blue-600 hover:underline"
                   >
-                    Split payment
+                    {t("Split payment")}
                   </button>
                 ) : null}
               </div>
@@ -1131,7 +1190,7 @@ function SaleCounter() {
                 <div key={index} className="space-y-1">
                   <div className="flex items-center gap-2">
                     <select
-                      aria-label="Payment method"
+                      aria-label={t("Payment method")}
                       value={row.method}
                       onChange={(e) => updatePayment(index, { method: e.target.value as PaymentMethod })}
                       className={`${fieldClass} max-w-32`}
@@ -1142,7 +1201,7 @@ function SaleCounter() {
                           value={method}
                           disabled={draft.payments.some((item, i) => i !== index && item.method === method)}
                         >
-                          {paymentMethodLabel(method)}
+                          {t(paymentMethodLabel(method))}
                         </option>
                       ))}
                     </select>
@@ -1150,7 +1209,7 @@ function SaleCounter() {
                       type="number"
                       min={0}
                       step="0.01"
-                      aria-label={`Amount paid by ${paymentMethodLabel(row.method)}`}
+                      aria-label={t("Amount paid by {value}", { value: t(paymentMethodLabel(row.method)) })}
                       value={row.amount}
                       onChange={(e) => updatePayment(index, { amount: e.target.value })}
                       placeholder="0.00"
@@ -1162,12 +1221,12 @@ function SaleCounter() {
                       disabled={cartItems.length === 0}
                       className="text-[10px] font-semibold text-blue-600 hover:underline disabled:opacity-50"
                     >
-                      {draft.payments.length > 1 ? "Rest" : "Full"}
+                      {draft.payments.length > 1 ? t("Rest") : t("Full")}
                     </button>
                     {draft.payments.length > 1 ? (
                       <button
                         type="button"
-                        aria-label={`Remove ${paymentMethodLabel(row.method)}`}
+                        aria-label={t("Remove {value}", { value: t(paymentMethodLabel(row.method)) })}
                         onClick={() =>
                           updateDraft({ payments: draft.payments.filter((_, i) => i !== index) })
                         }
@@ -1181,10 +1240,10 @@ function SaleCounter() {
                     <input
                       type="text"
                       maxLength={100}
-                      aria-label={`${paymentMethodLabel(row.method)} transaction number`}
+                      aria-label={t("{value} transaction number", { value: t(paymentMethodLabel(row.method)) })}
                       value={row.reference}
                       onChange={(e) => updatePayment(index, { reference: e.target.value })}
-                      placeholder="Transaction number (optional)"
+                      placeholder={t("Transaction number (optional)")}
                       className={fieldClass}
                     />
                   ) : null}
@@ -1194,9 +1253,9 @@ function SaleCounter() {
 
             {/* Financial Ledger Block */}
             <div className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 text-xs tabular-nums">
-              <SummaryRow label="Subtotal" value={formatTaka(price.subtotal)} />
+              <SummaryRow label={t("Subtotal")} value={formatTaka(price.subtotal)} />
               {price.discountAmount > 0 ? (
-                <SummaryRow label="Discount" value={`-${formatTaka(price.discountAmount)}`} />
+                <SummaryRow label={t("Discount")} value={`-${formatTaka(price.discountAmount)}`} />
               ) : null}
               {price.vatAmount > 0 ? (
                 <SummaryRow
@@ -1205,19 +1264,19 @@ function SaleCounter() {
                 />
               ) : null}
               {price.roundingAmount !== 0 ? (
-                <SummaryRow label="Rounding" value={formatTaka(price.roundingAmount)} />
+                <SummaryRow label={t("Rounding")} value={formatTaka(price.roundingAmount)} />
               ) : null}
               <SummaryRow
-                label="Grand Total"
+                label={t("Grand Total")}
                 value={formatTaka(total)}
                 className="border-t border-slate-200/80 pt-1.5 text-sm font-bold text-slate-900"
               />
-              <SummaryRow label="Paid" value={formatTaka(paidAmount)} />
+              <SummaryRow label={t("Paid")} value={formatTaka(paidAmount)} />
               {due > 0 ? (
-                <SummaryRow label="Due to Record" value={formatTaka(due)} className="font-semibold text-rose-700" />
+                <SummaryRow label={t("Due to Record")} value={formatTaka(due)} className="font-semibold text-rose-700" />
               ) : null}
               {change > 0 ? (
-                <SummaryRow label="Change to Return" value={formatTaka(change)} className="font-semibold text-emerald-700" />
+                <SummaryRow label={t("Change to Return")} value={formatTaka(change)} className="font-semibold text-emerald-700" />
               ) : null}
             </div>
 
@@ -1229,7 +1288,7 @@ function SaleCounter() {
               size="lg"
               className="w-full bg-primary text-white hover:bg-primary-hover font-semibold shadow-md"
             >
-              Complete Sale ({formatTaka(total)})
+              {t("Complete Sale ({amount})", { amount: formatTaka(total) })}
             </Button>
           </div>
         </Card>
@@ -1239,14 +1298,13 @@ function SaleCounter() {
       <Modal
         isOpen={showZeroPaidConfirm && !checkoutSummary}
         onClose={() => setShowZeroPaidConfirm(false)}
-        title="Confirm Credit / Due Sale"
+        title={t("Confirm Credit / Due Sale")}
         maxWidth="sm"
       >
         <div className="p-5">
           <p className="text-xs text-slate-600 leading-relaxed">
-            Nothing has been paid. The full amount of{" "}
-            <strong className="text-slate-900">{formatTaka(total)}</strong> will be recorded as
-            outstanding customer debt.
+            {t("Nothing has been paid. The full amount of")}{" "}
+            <strong className="text-slate-900">{formatTaka(total)}</strong> {t("will be recorded as outstanding customer debt.")}
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <Button
@@ -1255,7 +1313,7 @@ function SaleCounter() {
               onClick={() => setShowZeroPaidConfirm(false)}
               disabled={checkoutMutation.isPending}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               variant="primary"
@@ -1266,13 +1324,13 @@ function SaleCounter() {
               }}
               disabled={checkoutMutation.isPending}
             >
-              Confirm Due Sale
+              {t("Confirm Due Sale")}
             </Button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={showHeldSales} onClose={() => setShowHeldSales(false)} title="Held sales" maxWidth="md">
+      <Modal isOpen={showHeldSales} onClose={() => setShowHeldSales(false)} title={t("Held sales")} maxWidth="md">
         <ul className="divide-y divide-slate-100 p-5">
           {heldSales.map((held) => {
             const items = Object.values(held.draft.cart);
@@ -1280,7 +1338,7 @@ function SaleCounter() {
               <li key={held.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-slate-900">
-                    {held.draft.name || held.draft.phone || "Walk-in Customer"}
+                    {held.draft.name || held.draft.phone || t("Walk-in Customer")}
                   </p>
                   <p className="truncate text-slate-500">
                     {formatDateTime(held.heldAt)}: {items.map((item) => item.product.name).join(", ")}
@@ -1288,14 +1346,14 @@ function SaleCounter() {
                 </div>
                 <div className="flex shrink-0 gap-2">
                   <Button size="xs" onClick={() => resumeSale(held)}>
-                    Resume
+                    {t("Resume")}
                   </Button>
                   <Button
                     size="xs"
                     variant="secondary"
                     onClick={() => setHeldSales((prev) => prev.filter((item) => item.id !== held.id))}
                   >
-                    Delete
+                    {t("Delete")}
                   </Button>
                 </div>
               </li>
@@ -1307,13 +1365,15 @@ function SaleCounter() {
       <Modal
         isOpen={Boolean(checkoutSummary)}
         onClose={handleStartNewSale}
-        title={`Sale #${checkoutSummary?.saleId ?? ""} completed`}
+        title={checkoutSummary?.saleId === null
+            ? t("Sale {clientRef} kept on this device", { clientRef: checkoutSummary.clientRef })
+            : t("Sale #{saleId} completed", { saleId: checkoutSummary?.saleId ?? "" })}
         maxWidth="lg"
       >
         {checkoutSummary ? (
           <div className="space-y-4 p-5 text-xs">
             <p className="flex justify-between text-slate-600">
-              <span>{checkoutSummary.customerName || checkoutSummary.customerPhone || "Walk-in Customer"}</span>
+              <span>{checkoutSummary.customerName || checkoutSummary.customerPhone || t("Walk-in Customer")}</span>
               <span>{formatDateTime(checkoutSummary.date)}</span>
             </p>
 
@@ -1321,16 +1381,18 @@ function SaleCounter() {
               <table className="min-w-full">
                 <thead className="bg-slate-50 text-[10px] font-semibold text-slate-500">
                   <tr>
-                    <th className="p-2 text-left">Item</th>
-                    <th className="p-2 text-right">Qty</th>
-                    <th className="p-2 text-right">Total</th>
+                    <th className="p-2 text-left">{t("Item")}</th>
+                    <th className="p-2 text-right">{t("Qty")}</th>
+                    <th className="p-2 text-right">{t("Total")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {checkoutSummary.items.map((item, index) => (
                     <tr key={index}>
                       <td className="p-2 font-medium text-slate-900">{item.name}</td>
-                      <td className="p-2 text-right tabular-nums text-slate-600">{item.quantity}</td>
+                      <td className="p-2 text-right tabular-nums text-slate-600">
+                        {formatQuantity(item.quantity, item.unit)}
+                      </td>
                       <td className="p-2 text-right font-semibold tabular-nums text-slate-900">
                         {formatTaka(item.total)}
                       </td>
@@ -1341,7 +1403,7 @@ function SaleCounter() {
             </div>
 
             <div className="space-y-1 tabular-nums">
-              {receiptTotals(checkoutSummary).map((row) => (
+              {receiptTotals(checkoutSummary, t).map((row) => (
                 <SummaryRow
                   key={row.label}
                   label={row.label}
@@ -1362,15 +1424,16 @@ function SaleCounter() {
             <div className="flex justify-end gap-2">
               <Button variant="secondary" size="sm" onClick={handlePrintSlip}>
                 <Printer size={14} />
-                Print Slip
+                {t("Print Slip")}
               </Button>
               <Button size="sm" className="bg-blue-600 hover:bg-blue-700" onClick={handleStartNewSale}>
-                Start New Sale
+                {t("Start New Sale")}
               </Button>
             </div>
           </div>
         ) : null}
       </Modal>
+    </div>
     </div>
   );
 }

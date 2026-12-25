@@ -11,6 +11,8 @@ export const MODULE_KEYS = [
   "expenses",
   "audit",
   "stock",
+  "suppliers",
+  "shifts",
   "users",
   "permissions",
   "backup",
@@ -79,6 +81,18 @@ export const MODULE_ACTION_SUPPORT: Record<ModuleKey, ModuleActionSupport> = {
   stock: {
     can_view: true,
     can_add: false,
+    can_edit: true,
+    can_delete: false,
+  },
+  suppliers: {
+    can_view: true,
+    can_add: true,
+    can_edit: true,
+    can_delete: true,
+  },
+  shifts: {
+    can_view: true,
+    can_add: true,
     can_edit: true,
     can_delete: false,
   },

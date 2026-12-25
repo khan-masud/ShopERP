@@ -1,5 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { cache } from "react";
+import type { Language } from "@/lib/i18n/language";
 import type { VatMode } from "@/lib/pricing";
 import { isValidTimeZone } from "@/lib/server/business-time";
 import { dbQuery } from "@/lib/server/db";
@@ -25,6 +26,8 @@ interface SiteSettingsRow extends RowDataPacket {
   vat_mode: VatMode;
   staff_max_discount_percent: string;
   is_pos_rounding_enabled: number;
+  is_shift_required: number;
+  language: Language;
   maintenance_mode: number;
   updated_at: Date | null;
 }
@@ -48,6 +51,10 @@ export type SiteSettingsProfile = {
   vat_mode: VatMode;
   staff_max_discount_percent: number;
   is_pos_rounding_enabled: boolean;
+  /** People have to open a shift before they can take money. */
+  is_shift_required: boolean;
+  /** For people who did not choose a language themselves. */
+  language: Language;
   maintenance_mode: boolean;
   updated_at: Date | null;
 }
@@ -77,6 +84,8 @@ const fallbackSettings: SiteSettingsProfile = {
   vat_mode: "inclusive",
   staff_max_discount_percent: 100,
   is_pos_rounding_enabled: false,
+  is_shift_required: false,
+  language: "en",
   maintenance_mode: false,
   updated_at: null,
 };
@@ -107,6 +116,8 @@ export async function getSiteSettingsProfile(): Promise<SiteSettingsProfile> {
        vat_mode,
        staff_max_discount_percent,
        is_pos_rounding_enabled,
+       is_shift_required,
+       language,
        maintenance_mode,
        updated_at
      FROM site_settings
@@ -139,6 +150,8 @@ export async function getSiteSettingsProfile(): Promise<SiteSettingsProfile> {
     vat_mode: row.vat_mode,
     staff_max_discount_percent: Number(row.staff_max_discount_percent),
     is_pos_rounding_enabled: row.is_pos_rounding_enabled === 1,
+    is_shift_required: row.is_shift_required === 1,
+    language: row.language,
     maintenance_mode: row.maintenance_mode === 1,
     updated_at: row.updated_at ?? null,
   };

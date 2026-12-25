@@ -21,9 +21,14 @@ import {
   Users,
   Users2,
   HardDriveDownload,
+  Building2,
+  PackagePlus,
+  Truck,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { clsx } from "clsx";
+import { useT } from "@/components/providers/LanguageProvider";
 import { SlideOver } from "@/components/ui/SlideOver";
 import type { AppUser } from "@/types/auth";
 import type { SiteBranding } from "@/lib/server/site-settings";
@@ -81,10 +86,11 @@ function NavLinks({
   light?: boolean;
   onNavigate?: () => void;
 }) {
+  const t = useT();
   return groups.map((group) => (
     <div key={group.title} className="mb-5 space-y-1">
       <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-        {group.title}
+        {t(group.title)}
       </p>
       <div className="mt-1 space-y-0.5">
         {group.items.map((item) => {
@@ -107,7 +113,7 @@ function NavLinks({
               )}
             >
               <Icon size={16} className="shrink-0" />
-              <span>{item.label}</span>
+              <span>{t(item.label)}</span>
             </Link>
           );
         })}
@@ -125,6 +131,7 @@ export function Sidebar({
   permissionMap: PermissionMap;
   branding: SiteBranding;
 }) {
+  const t = useT();
   const pathname = usePathname();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -135,6 +142,7 @@ export function Sidebar({
         { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, moduleKey: "dashboard", requiredAction: "view" },
         { href: "/pos", label: "New Sale", icon: ShoppingCart, moduleKey: "sales", requiredAction: "add" },
         { href: "/sales", label: "Sales History", icon: FileClock, moduleKey: "sales", requiredAction: "view" },
+        { href: "/shifts", label: "Shifts & Cash", icon: Wallet, moduleKey: "shifts", requiredAction: "view" },
       ],
     },
     {
@@ -142,12 +150,14 @@ export function Sidebar({
       items: [
         { href: "/products", label: "Products", icon: Boxes, moduleKey: "products", requiredAction: "view" },
         { href: "/stock", label: "Inventory", icon: ClipboardList, moduleKey: "stock", requiredAction: "view" },
+        { href: "/purchases", label: "Purchases", icon: PackagePlus, moduleKey: "suppliers", requiredAction: "view" },
       ],
     },
     {
       title: "Ledger & Finance",
       items: [
         { href: "/customers", label: "Customers & Dues", icon: Users, moduleKey: "customers", requiredAction: "view" },
+        { href: "/suppliers", label: "Suppliers & Dues", icon: Truck, moduleKey: "suppliers", requiredAction: "view" },
         { href: "/expenses", label: "Expenses", icon: HandCoins, moduleKey: "expenses", requiredAction: "view" },
       ],
     },
@@ -165,6 +175,7 @@ export function Sidebar({
     title: "Administration",
     items: [
       { href: "/settings", label: "Shop Settings", icon: Settings, moduleKey: "shop_settings", requiredAction: "view" },
+      { href: "/branches", label: "Branches", icon: Building2, moduleKey: "branches", requiredAction: "view" },
       { href: "/users", label: "Staff Accounts", icon: Users2, moduleKey: "users", requiredAction: "view" },
       { href: "/staff-summary", label: "Staff Performance", icon: BarChart3, moduleKey: "staff_summary", requiredAction: "view" },
       { href: "/permissions", label: "Role Permissions", icon: Settings2, moduleKey: "permissions", requiredAction: "view" },
@@ -214,7 +225,7 @@ export function Sidebar({
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium text-slate-200">{user.name}</p>
-              <p className="text-[10px] text-slate-500 uppercase tracking-wide">{user.role}</p>
+              <p className="text-[10px] text-slate-500 uppercase tracking-wide">{t(user.role === "admin" ? "Admin" : "Staff")}</p>
             </div>
           </div>
         </div>
@@ -236,7 +247,7 @@ export function Sidebar({
               )}
             >
               <Icon size={18} />
-              <span>{item.label}</span>
+              <span>{t(item.label)}</span>
             </Link>
           );
         })}
@@ -246,11 +257,11 @@ export function Sidebar({
           className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium text-slate-500 hover:text-slate-800"
         >
           <Menu size={18} />
-          <span>More</span>
+          <span>{t("More")}</span>
         </button>
       </nav>
 
-      <SlideOver isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} title="Menu">
+      <SlideOver isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} title={t("Menu")}>
         <NavLinks
           groups={visibleGroups}
           pathname={pathname}
