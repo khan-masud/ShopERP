@@ -7,7 +7,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
 [![MySQL 8](https://img.shields.io/badge/MySQL-8.0-4479a1)](https://www.mysql.com/)
 
-**ShopERP is a free, self-hosted point of sale (POS) and ERP system for a single retail shop.** It records sales, tracks stock, keeps each customer's due balance (baki), logs expenses and produces reports. It uses the taka sign (৳), the Asia/Dhaka timezone and DD-MM-YYYY dates by default, and all three can be changed in settings. It is built with Next.js, TypeScript and MySQL and released under the MIT license.
+**ShopERP is a free, self-hosted point of sale (POS) and ERP system for retail shops with one or more branches.** It records sales, tracks stock, keeps the due balance (baki) of customers and suppliers, closes the cash drawer at the end of a shift and produces reports. The screens are in English and Bangla, and the till keeps selling when the connection drops. It uses the taka sign (৳), the Asia/Dhaka timezone and DD-MM-YYYY dates by default, and all three can be changed in settings. It is built with Next.js, TypeScript and MySQL and released under the MIT license.
 
 ![ShopERP point of sale screen with a product grid, a cart and a due amount in taka](docs/assets/pos.webp)
 
@@ -22,6 +22,7 @@
 - [Update](#update)
 - [Current limits](#current-limits)
 - [FAQ](#faq)
+- [Offline selling](#offline-selling)
 - [Tech stack](#tech-stack)
 - [Security](#security)
 - [Backup and restore](#backup-and-restore)
@@ -35,18 +36,24 @@
 | Module | What you can do |
 | :--- | :--- |
 | Point of sale | Scan a barcode or search by name, sell with or without a customer phone number, give a discount, hold a sale and return to it, print a receipt |
+| Offline selling | Keep selling when the connection drops. Sales wait on the device and are saved on the server when it is back |
+| Loose goods | Sell by weight or volume with up to three decimals, such as 1.25 kg or 0.5 liter |
 | Payments | Take full, partial or no payment, split a bill between cash, bKash, Nagad, Rocket, card and bank, and see the total for each method |
 | VAT | Set a VAT rate that is included in prices or added to the bill, and optionally round bills to a whole taka |
 | Customer dues (baki) | Record unpaid amounts against a phone number, collect payments later, apply them to one sale or to the oldest dues first |
+| Suppliers | Keep what you owe each supplier, make purchase orders, receive goods in parts, return goods, and record payments and advances |
+| Shifts | Open with the cash in the drawer, record cash put in or taken out, count at closing and see what is missing |
+| Branches | Give each branch its own stock, sales, cash and staff, and send goods from one to another |
 | Stock | Reduce stock automatically on each sale, restock or adjust with a note, see every movement with before and after quantities |
 | Products | Store buy price, sell price, SKU, unit, supplier, minimum stock and expiry date, use your own categories, print barcode labels, and list items that expire within 30 days |
 | Sales history | Find any invoice, collect its due, refund some or all items and return them to stock |
 | Expenses | Log rent, electricity, salary, purchase, transport and other costs |
-| Reports | Selling, due, stock, expense, customer, profit and payment reports by date range, printed or exported to Excel (.xlsx) or PDF |
+| Reports | Selling, due, stock, expense, customer, supplier, profit and payment reports by date range and branch, printed or exported to Excel (.xlsx) or PDF |
 | Analytics | Daily and monthly charts for sales, profit, dues and expenses, plus product rankings |
 | Staff | Create staff logins, set view, add, edit and delete permission for each module, limit staff discounts, compare sales by staff member |
 | Audit log | See who changed what, when and from which IP address |
 | Backup | Download an encrypted copy of the database, keep snapshots on the server, or run backups on a schedule |
+| Language | Switch between English and Bangla at the top of any page. Receipts follow the chosen language |
 
 ## Screenshots
 
@@ -55,6 +62,8 @@
 | ![Customer list with due balances and a form to collect a due payment](docs/assets/customers.webp) | ![Stock levels next to a log of every stock movement](docs/assets/stock.webp) |
 | **Sales history** | **Analytics** |
 | ![Sales list with paid and due invoices and a refund panel](docs/assets/sales.webp) | ![Charts of daily sales and monthly profit](docs/assets/analytics.webp) |
+| **Suppliers** | **Point of sale in Bangla** |
+| ![Supplier account with the amount owed, goods received and payments](docs/assets/suppliers.webp) | ![The sale screen with all labels in Bangla](docs/assets/pos-bn.webp) |
 
 ## Install
 
@@ -111,7 +120,7 @@ You need **Node.js 20.9 or newer** and **MySQL 8.0**.
    npm run db:seed
    ```
 
-5. Optional: add 30 sample products.
+5. Optional: add 32 sample products.
 
    ```bash
    npm run db:demo-products
@@ -181,17 +190,15 @@ npm run build
 
 ## Current limits
 
-Version 1.0.0 does not include the following. Check this list before you choose ShopERP for your shop.
+Version 1.1.0 does not include the following. Check this list before you choose ShopERP for your shop.
 
-- One shop only. There is no multi-branch or multi-warehouse support.
 - No direct connection to bKash, Nagad or card machines. You choose the method and type in the amount and transaction number.
-- No offline mode. The browser must be able to reach the server, though the server can be a computer inside your shop.
+- Offline mode covers selling only. Refunds, due collection, stock and reports need the server. It works on a device that has opened the sale page before, over HTTPS or on `localhost`.
 - A sale on due needs a customer phone number. A sale paid in full does not.
-- No supplier accounts or purchase orders. The supplier is a name on the product.
-- Whole-number quantities only, so loose goods sold as 0.5 kg need a workaround such as selling in grams.
+- Prices, customers and suppliers are shared by all branches. A product cannot have a different price in each branch.
 - Loyalty points are collected but cannot be spent yet.
 - One admin account. Everyone else signs in as staff.
-- The interface is in English. Product and customer names can be in Bangla, and a report with Bangla text is saved as PDF through the browser's print window.
+- Printed and exported reports are in English. A report with Bangla names is saved as PDF through the browser's print window.
 
 ## FAQ
 
@@ -213,11 +220,27 @@ Yes. After a sale, ShopERP opens the browser's print dialog with a narrow receip
 
 ### Does it need the internet?
 
-Not for daily use if the server and MySQL run on a computer in your shop. You need the internet to install it, and the production build downloads fonts.
+Not for daily use if the server and MySQL run on a computer in your shop. If the server is somewhere else, the sale page keeps working without a connection and sends the sales later. See [Offline selling](#offline-selling). You need the internet to install it, and the production build downloads fonts.
 
 ### Which kinds of shop does it suit?
 
-Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack. You can type your own product categories.
+Grocery, super shop, stationery, cosmetics and similar shops that sell by piece, pack, weight or volume. You can type your own product categories.
+
+### Is there a Bangla version?
+
+Yes. Choose Bangla at the top of any page, or set it as the shop's language in settings. Menus, messages and receipts are then in Bangla.
+
+### Can I track what I owe suppliers?
+
+Yes. Each supplier has an account. Goods you receive add to the due, and payments and returned goods reduce it. Enter an old due once when you add the supplier.
+
+## Offline selling
+
+1. Sign in and open the sale page once while connected. The device then keeps the page, the products and the prices.
+2. When the connection drops, keep selling and print receipts as usual. Each sale gets a number like `7K3M-9QXA-2BVD`.
+3. When the connection is back, the sales are sent on their own. The top of the page shows how many are waiting.
+
+The server saves each sale once, even if it is sent twice. Do not clear the browser's data while sales are waiting. Browsers allow offline pages only over HTTPS or on `localhost`, so a till that opens the app at an address like `http://192.168.0.10:3000` needs HTTPS first.
 
 ## Tech stack
 
@@ -271,6 +294,10 @@ All endpoints return JSON and, apart from sign-in, token refresh and the health 
 | `POST` | `/api/sales/[saleId]/due-payment` | Collect the due on one sale |
 | `POST` | `/api/customers/phone/[phone]/due-payment` | Collect a customer's due |
 | `POST` | `/api/stock` | Restock or adjust a product |
+| `POST` | `/api/stock/transfers` | Send goods to another branch |
+| `POST` | `/api/purchases` | Create a purchase or an order |
+| `POST` | `/api/suppliers/[supplierId]/payments` | Record a payment to a supplier |
+| `POST` | `/api/shifts/[shiftId]/close` | Close a shift with the counted cash |
 | `GET` | `/api/reports/range` | Totals and trends for a date range |
 | `GET` | `/api/health` | Shows whether the app can reach its database, for monitoring |
 
@@ -278,10 +305,12 @@ All endpoints return JSON and, apart from sign-in, token refresh and the health 
 
 ```text
 app/(auth)/login     Sign-in page
-app/(dashboard)/     POS, products, stock, customers, sales, reports and admin pages
+app/(dashboard)/     POS, stock, purchases, customers, shifts, reports and admin pages
 app/api/             API routes
 components/          Shared interface components
 database/migrations/ MySQL schema
+lib/i18n/            Bangla texts
+lib/offline/         Selling without a connection
 docs/                Project page and screenshots
 lib/server/          Database, sign-in, permissions and backup code
 scripts/             Schema, admin, demo product and backup scripts

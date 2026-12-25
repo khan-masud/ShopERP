@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ShopERP: free POS and stock software for shops in Bangladesh</title>
-<meta name="description" content="Free, open-source POS for one retail shop in Bangladesh. Record sales, track stock, keep customer dues (baki) and export reports. Runs on your own computer.">
+<meta name="description" content="Free, open-source POS for shops in Bangladesh, in Bangla and English. Sales, stock, customer and supplier dues, shifts and branches. Sells offline too.">
 <link rel="canonical" href="https://khan-masud.github.io/ShopERP/">
 <link rel="alternate" hreflang="en" href="https://khan-masud.github.io/ShopERP/">
 <link rel="alternate" hreflang="bn" href="https://khan-masud.github.io/ShopERP/bn/">
@@ -14,7 +14,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ShopERP">
 <meta property="og:title" content="ShopERP: free POS and stock software for shops in Bangladesh">
-<meta property="og:description" content="Free, open-source POS for one retail shop in Bangladesh. Record sales, track stock, keep customer dues (baki) and export reports. Runs on your own computer.">
+<meta property="og:description" content="Free, open-source POS for shops in Bangladesh, in Bangla and English. Sales, stock, customer and supplier dues, shifts and branches. Sells offline too.">
 <meta property="og:url" content="https://khan-masud.github.io/ShopERP/">
 <meta property="og:locale" content="en_US">
 <meta property="og:image" content="https://khan-masud.github.io/ShopERP/assets/og.png">
@@ -35,16 +35,19 @@
    "@id": "https://khan-masud.github.io/ShopERP/#software",
    "name": "ShopERP",
    "url": "https://khan-masud.github.io/ShopERP/",
-   "description": "Free, open-source POS for one retail shop in Bangladesh. Record sales, track stock, keep customer dues (baki) and export reports. Runs on your own computer.",
+   "description": "Free, open-source POS for shops in Bangladesh, in Bangla and English. Sales, stock, customer and supplier dues, shifts and branches. Sells offline too.",
    "applicationCategory": "BusinessApplication",
    "operatingSystem": "Windows, macOS, Linux",
-   "softwareVersion": "1.0.0",
+   "softwareVersion": "1.1.0",
    "softwareRequirements": "Node.js 20.9 or newer, MySQL 8.0",
    "license": "https://opensource.org/license/mit",
    "downloadUrl": "https://github.com/khan-masud/ShopERP",
    "screenshot": "https://khan-masud.github.io/ShopERP/assets/pos.webp",
    "image": "https://khan-masud.github.io/ShopERP/assets/og.png",
-   "inLanguage": "en",
+   "inLanguage": [
+    "en",
+    "bn"
+   ],
    "isAccessibleForFree": true,
    "offers": {
     "@type": "Offer",
@@ -54,10 +57,15 @@
    "featureList": [
     "Today's sales: Scan a barcode or pick products by name, take cash, bKash, Nagad, card or a mix of them, and print a receipt. Each sale gets an invoice number you can look up later.",
     "Baki: Unpaid amounts are saved against the customer's phone number. When they pay, apply the money to one sale or to the oldest dues first.",
+    "Loose rice, oil and dal: Sell by weight or volume, such as 1.25 kg or 0.5 liter. The price and the stock follow the exact quantity.",
+    "What you owe suppliers: Order goods, receive them in parts and record payments. Each supplier's account shows what you still owe or have paid in advance.",
     "Stock coming in and going out: Each sale reduces stock. Restocks and corrections are saved with a note, and products at or below their minimum are marked.",
     "Returned goods: Refund some or all of a sale. The items go back into stock and the customer's due is adjusted.",
+    "The cash drawer: Open a shift with the cash you start with. At closing, count the drawer and see at once if money is missing.",
+    "More than one shop: Each branch has its own stock, sales, cash and staff. Send goods from one branch to another.",
+    "When the connection drops: Keep selling. Sales wait on the device and are saved on the server when the connection is back.",
     "Rent, bills and salaries: Log expenses by category and date, then see them beside sales.",
-    "Month-end totals: Get selling, due, stock, expense, customer, profit and payment reports for any dates, and save them as Excel or PDF files.",
+    "Month-end totals: Get selling, due, stock, expense, customer, supplier, profit and payment reports for any dates, and save them as Excel or PDF files.",
     "Who did what: Give each staff member a login, choose what staff can see and change, and check the audit log."
    ],
    "author": {
@@ -117,7 +125,23 @@
      "name": "Does it need the internet?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Not for daily use if ShopERP and MySQL run on a computer in your shop. You need the internet to install it."
+      "text": "Not for daily use if ShopERP and MySQL run on a computer in your shop. If the server is somewhere else, you can keep selling while the connection is down, and the sales are sent later. You need the internet to install it."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Is it in Bangla?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Switch between Bangla and English at the top of any page. Menus, messages and receipts change, and each person can choose their own language."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can it track what I owe suppliers?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Goods you receive add to the supplier's due, and payments and returns reduce it. You can enter an old due when you add the supplier."
      }
     },
     {
@@ -125,7 +149,7 @@
      "name": "Which shops does it suit?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack."
+      "text": "Grocery, super shop, stationery, cosmetics and similar shops that sell by piece, pack, weight or volume."
      }
     },
     {
@@ -152,7 +176,7 @@
 <a href="bn/" lang="bn" hreflang="bn">বাংলা</a></nav>
 <div class="lead">
 <h1>Your shop's khata, on a screen</h1>
-<p>ShopERP is a free, open-source point of sale and ERP system for a single retail shop. It records sales, tracks stock, keeps every customer's due balance (baki), logs expenses and produces reports in taka.</p>
+<p>ShopERP is a free, open-source point of sale and ERP system for retail shops with one or more branches. It records sales, tracks stock, keeps the due balance (baki) of customers and suppliers, closes the cash drawer and produces reports in taka, in Bangla or English.</p>
 <div class="actions"><a class="button" href="https://github.com/khan-masud/ShopERP">Get the code on GitHub</a><a href="#install">See how to install it</a></div>
 </div>
 </div>
@@ -164,10 +188,15 @@
 <table class="khata">
 <tr><th scope="row">Today's sales</th><td>Scan a barcode or pick products by name, take cash, bKash, Nagad, card or a mix of them, and print a receipt. Each sale gets an invoice number you can look up later.</td></tr>
 <tr><th scope="row">Baki</th><td>Unpaid amounts are saved against the customer's phone number. When they pay, apply the money to one sale or to the oldest dues first.</td></tr>
+<tr><th scope="row">Loose rice, oil and dal</th><td>Sell by weight or volume, such as 1.25 kg or 0.5 liter. The price and the stock follow the exact quantity.</td></tr>
+<tr><th scope="row">What you owe suppliers</th><td>Order goods, receive them in parts and record payments. Each supplier's account shows what you still owe or have paid in advance.</td></tr>
 <tr><th scope="row">Stock coming in and going out</th><td>Each sale reduces stock. Restocks and corrections are saved with a note, and products at or below their minimum are marked.</td></tr>
 <tr><th scope="row">Returned goods</th><td>Refund some or all of a sale. The items go back into stock and the customer's due is adjusted.</td></tr>
+<tr><th scope="row">The cash drawer</th><td>Open a shift with the cash you start with. At closing, count the drawer and see at once if money is missing.</td></tr>
+<tr><th scope="row">More than one shop</th><td>Each branch has its own stock, sales, cash and staff. Send goods from one branch to another.</td></tr>
+<tr><th scope="row">When the connection drops</th><td>Keep selling. Sales wait on the device and are saved on the server when the connection is back.</td></tr>
 <tr><th scope="row">Rent, bills and salaries</th><td>Log expenses by category and date, then see them beside sales.</td></tr>
-<tr><th scope="row">Month-end totals</th><td>Get selling, due, stock, expense, customer, profit and payment reports for any dates, and save them as Excel or PDF files.</td></tr>
+<tr><th scope="row">Month-end totals</th><td>Get selling, due, stock, expense, customer, supplier, profit and payment reports for any dates, and save them as Excel or PDF files.</td></tr>
 <tr><th scope="row">Who did what</th><td>Give each staff member a login, choose what staff can see and change, and check the audit log.</td></tr>
 </table>
 </section>
@@ -177,6 +206,8 @@
 <figure><img src="assets/customers.webp" width="1600" height="1000" loading="lazy" alt="Customer list with due balances and a form for collecting a due payment"><figcaption>Collecting a due from a customer</figcaption></figure>
 <figure><img src="assets/stock.webp" width="1600" height="1000" loading="lazy" alt="Stock levels beside a log of stock movements"><figcaption>Stock levels and every movement</figcaption></figure>
 <figure><img src="assets/sales.webp" width="1600" height="1000" loading="lazy" alt="Sales list showing paid and due invoices beside a refund panel"><figcaption>Sales history with dues and refunds</figcaption></figure>
+<figure><img src="assets/suppliers.webp" width="1600" height="1000" loading="lazy" alt="A supplier account with the amount owed, goods received and payments"><figcaption>What you owe a supplier</figcaption></figure>
+<figure><img src="assets/pos-bn.webp" width="1600" height="1000" loading="lazy" alt="The sale screen with all labels in Bangla"><figcaption>The sale screen in Bangla</figcaption></figure>
 <figure><img src="assets/analytics.webp" width="1600" height="1000" loading="lazy" alt="Line charts of daily sales and monthly profit"><figcaption>Daily and monthly charts</figcaption></figure>
 </div>
 </section>
@@ -193,13 +224,12 @@ npm run dev</code></pre>
 <section id="limits" class="wrap">
 <h2>What it does not do yet</h2>
 <ul>
-<li>More than one branch or warehouse</li>
-<li>Supplier accounts or purchase orders</li>
 <li>A direct connection to bKash, Nagad or card machines (you type in the amount)</li>
-<li>Work offline without a connection to its server</li>
+<li>Refunds, due collection and stock changes without a connection (selling works offline)</li>
+<li>Offline selling at a plain http address (it needs HTTPS or localhost)</li>
 <li>Sales on due without a customer phone number</li>
-<li>Fractional quantities such as 0.5 kg</li>
-<li>A Bangla interface (the screens are in English)</li>
+<li>A different price for each branch</li>
+<li>Printed and exported reports in Bangla (they are in English)</li>
 <li>Spending loyalty points</li>
 </ul>
 </section>
@@ -208,8 +238,10 @@ npm run dev</code></pre>
 <details open><summary>Is ShopERP free?</summary><p>Yes. It is released under the MIT license, so you can use and change it for free, including in a business. You pay only for your own computer or hosting.</p></details>
 <details open><summary>Can it replace my baki khata?</summary><p>It covers the same job. Each due is linked to the customer's phone number and to the sale it came from. Payments reduce the balance and stay in the customer's history.</p></details>
 <details open><summary>Does it work with a barcode scanner?</summary><p>Yes, with a scanner that types like a keyboard and presses Enter, which most USB scanners do. Save the barcode number as the product's SKU, and each scan adds the product to the cart. ShopERP can also print barcode labels.</p></details>
-<details open><summary>Does it need the internet?</summary><p>Not for daily use if ShopERP and MySQL run on a computer in your shop. You need the internet to install it.</p></details>
-<details open><summary>Which shops does it suit?</summary><p>Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack.</p></details>
+<details open><summary>Does it need the internet?</summary><p>Not for daily use if ShopERP and MySQL run on a computer in your shop. If the server is somewhere else, you can keep selling while the connection is down, and the sales are sent later. You need the internet to install it.</p></details>
+<details open><summary>Is it in Bangla?</summary><p>Yes. Switch between Bangla and English at the top of any page. Menus, messages and receipts change, and each person can choose their own language.</p></details>
+<details open><summary>Can it track what I owe suppliers?</summary><p>Yes. Goods you receive add to the supplier's due, and payments and returns reduce it. You can enter an old due when you add the supplier.</p></details>
+<details open><summary>Which shops does it suit?</summary><p>Grocery, super shop, stationery, cosmetics and similar shops that sell by piece, pack, weight or volume.</p></details>
 <details open><summary>What is it built with?</summary><p>Next.js 16, React 19, TypeScript, Tailwind CSS and MySQL 8.0.</p></details>
 </section>
 </main>
