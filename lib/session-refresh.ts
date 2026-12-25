@@ -4,13 +4,14 @@ import { openWithReload } from "@/lib/full-reload";
 
 const SESSION_PATHS = ["/api/auth/login", "/api/auth/refresh", "/api/auth/logout"];
 
-let pendingRefresh: Promise<boolean> | null = null;
+/** Null means there was no answer, so the sign-in may still be good. */
+let pendingRefresh: Promise<boolean | null> | null = null;
 
 function refreshSession(send: typeof fetch) {
   // Many requests can fail at the same moment, but one refresh is enough for all.
   pendingRefresh ??= send("/api/auth/refresh", { method: "POST" })
     .then((response) => response.ok)
-    .catch(() => false)
+    .catch(() => null)
     .finally(() => {
       pendingRefresh = null;
     });
@@ -45,11 +46,12 @@ export function installSessionRefresh() {
       return response;
     }
 
-    if (await refreshSession(send)) {
+    const isRenewed = await refreshSession(send);
+    if (isRenewed) {
       return send(retryInput, init);
     }
 
-    if (window.location.pathname !== "/login") {
+    if (isRenewed === false && window.location.pathname !== "/login") {
       const next = `${window.location.pathname}${window.location.search}`;
       openWithReload(`/login?next=${encodeURIComponent(next)}`);
     }

@@ -9,7 +9,11 @@ import { getPool, withTransaction } from "@/lib/server/db";
 import { appEnv } from "@/lib/server/env";
 import { ApiError } from "@/lib/server/errors";
 import type { SessionUser } from "@/lib/server/require-user";
-import { ledgerBackfillStatements, legacyTimesToUtcStatements } from "@/lib/server/schema/backfill";
+import {
+  branchBackfillStatements,
+  ledgerBackfillStatements,
+  legacyTimesToUtcStatements,
+} from "@/lib/server/schema/backfill";
 import { storagePath } from "@/lib/server/storage";
 import { APP_VERSION } from "@/lib/version";
 
@@ -69,16 +73,23 @@ const ARCHIVE_FORMAT = "SHOPERP_ENCRYPTED_ARCHIVE_V1";
 
 /** Backups made before this version have local times and no payment ledger. */
 const LEGACY_SCHEMA_VERSION = "1.0.0";
-const SCHEMA_VERSION = "2.0.0";
+const SCHEMA_VERSION = "3.0.0";
+/** Every version that can still be restored, oldest first. */
+const SCHEMA_VERSIONS = [LEGACY_SCHEMA_VERSION, "2.0.0", SCHEMA_VERSION];
 
 /** Parents come before the tables that point to them. */
 export const BACKUP_TABLES_ORDER = [
   "site_settings",
   "role_permissions",
+  "branches",
   "users",
   "login_history",
   "products",
+  "product_prices",
+  "branch_stock",
   "customers",
+  "suppliers",
+  "shifts",
   "sales",
   "sale_items",
   "stock_history",
@@ -87,14 +98,41 @@ export const BACKUP_TABLES_ORDER = [
   "sale_refunds",
   "sale_refund_items",
   "payment_entries",
+  "shift_cash_movements",
+  "stock_transfers",
+  "stock_transfer_items",
+  "purchases",
+  "purchase_items",
+  "purchase_receipts",
+  "purchase_receipt_items",
+  "supplier_payments",
   "audit_logs",
 ] as const;
 
 /** Sign-in and retry state. It is never copied, and a restore clears it. */
 const EPHEMERAL_TABLES = ["user_refresh_tokens", "auth_login_attempts", "idempotency_keys"] as const;
 
-/** Not in older backups. The restore rebuilds it from the sales. */
-const OPTIONAL_TABLES = new Set<string>(["payment_entries"]);
+/** The version that added each table. An older backup is complete without it. */
+const TABLE_ADDED_IN: Record<string, string> = {
+  payment_entries: "2.0.0",
+  ...Object.fromEntries(
+    [
+      "branches",
+      "product_prices",
+      "branch_stock",
+      "suppliers",
+      "shifts",
+      "shift_cash_movements",
+      "stock_transfers",
+      "stock_transfer_items",
+      "purchases",
+      "purchase_items",
+      "purchase_receipts",
+      "purchase_receipt_items",
+      "supplier_payments",
+    ].map((table) => [table, SCHEMA_VERSION]),
+  ),
+};
 
 const SAFETY_PREFIX = "safety_pre_restore";
 const SNAPSHOT_NAME = /^[A-Za-z0-9_-]+\.(shoperp|json)$/;
@@ -225,12 +263,13 @@ export function validateBackupPayload(payload: unknown): BackupPayload {
     throw new ApiError(422, "This is not a ShopERP backup file");
   }
 
-  if (![LEGACY_SCHEMA_VERSION, SCHEMA_VERSION].includes(metadata.schemaVersion)) {
+  const version = SCHEMA_VERSIONS.indexOf(metadata.schemaVersion);
+  if (version < 0) {
     throw new ApiError(422, "This backup was made by a newer version of ShopERP. Update first");
   }
 
   if (
-    metadata.schemaVersion === SCHEMA_VERSION &&
+    metadata.schemaVersion !== LEGACY_SCHEMA_VERSION &&
     metadata.checksum !== calculateChecksum(JSON.stringify(tables))
   ) {
     throw new ApiError(422, "The backup file is damaged or was changed");
@@ -247,7 +286,10 @@ export function validateBackupPayload(payload: unknown): BackupPayload {
     }
   }
 
-  const missing = BACKUP_TABLES_ORDER.filter((name) => !tables[name] && !OPTIONAL_TABLES.has(name));
+  const missing = BACKUP_TABLES_ORDER.filter((name) =>
+      !tables[name] &&
+      version >= SCHEMA_VERSIONS.indexOf(TABLE_ADDED_IN[name] ?? LEGACY_SCHEMA_VERSION),
+  );
   if (missing.length) {
     throw new ApiError(422, `The backup is incomplete. Missing: ${missing.join(", ")}`);
   }
@@ -611,7 +653,7 @@ export async function restoreDatabase(
         await conn.query(statement);
       }
     }
-    for (const statement of ledgerBackfillStatements) {
+    for (const statement of [...ledgerBackfillStatements, ...branchBackfillStatements]) {
       await conn.query(statement);
     }
 

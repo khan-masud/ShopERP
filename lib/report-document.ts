@@ -22,7 +22,7 @@ export type ReportDocument = {
 };
 
 export function formatUnits(value: number) {
-  return new Intl.NumberFormat("en-BD", { maximumFractionDigits: 2 }).format(value);
+  return new Intl.NumberFormat("en-BD", { maximumFractionDigits: 3 }).format(value);
 }
 
 /** Turns a month such as 2026-12 into Dec-2026. */

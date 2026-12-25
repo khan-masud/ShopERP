@@ -12,15 +12,17 @@ import {
   Trash2,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
+import { BranchFilter } from "@/components/common/BranchFilter";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { StatCard } from "@/components/ui/StatCard";
+import { EXPENSE_CATEGORIES as expenseCategories, type ExpenseCategory } from "@/lib/expense-categories";
+import { useBranches } from "@/lib/use-branches";
 import { formatDateTime, formatTaka, getRuntimeSiteSettings, shopDateKey } from "@/lib/utils";
 
-const expenseCategories = ["Rent", "Electricity", "Salary", "Purchase", "Transport", "Other"] as const;
-type ExpenseCategory = (typeof expenseCategories)[number];
 
 type ExpenseItem = {
   id: string;
@@ -31,6 +33,7 @@ type ExpenseItem = {
   expense_date: string;
   created_at: string;
   created_by_name: string | null;
+  branch_name: string | null;
 };
 
 type CategorySummaryItem = {
@@ -80,44 +83,47 @@ async function fetchExpenses(filters: {
   category: string;
   fromDate: string;
   toDate: string;
+  branchId: string;
 }) {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ branchId: filters.branchId });
   if (filters.search.trim()) params.set("q", filters.search.trim());
   if (filters.category) params.set("category", filters.category);
   if (filters.fromDate) params.set("from", filters.fromDate);
   if (filters.toDate) params.set("to", filters.toDate);
 
-  const query = params.toString();
-  const res = await fetch(query ? `/api/expenses?${query}` : "/api/expenses", { cache: "no-store" });
+  const res = await fetch(`/api/expenses?${params}`, { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<ExpensesResponse> | ApiErrorPayload;
   if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load expenses");
   return payload.data;
 }
 
 export default function ExpensesPage() {
+  const t = useT();
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [branchId, setBranchId] = useState("all");
+  const { branches } = useBranches();
 
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
-  const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>("Purchase");
+  const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>(expenseCategories[0]);
   const [expenseDate, setExpenseDate] = useState(shopDateKey());
   const [note, setNote] = useState("");
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editAmount, setEditAmount] = useState("");
-  const [editExpenseCategory, setEditExpenseCategory] = useState<ExpenseCategory>("Purchase");
+  const [editExpenseCategory, setEditExpenseCategory] = useState<ExpenseCategory>(expenseCategories[0]);
   const [editExpenseDate, setEditExpenseDate] = useState(shopDateKey());
   const [editNote, setEditNote] = useState("");
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ["expenses-module", search, category, fromDate, toDate],
-    queryFn: () => fetchExpenses({ search, category, fromDate, toDate }),
+    queryKey: ["expenses-module", search, category, fromDate, toDate, branchId],
+    queryFn: () => fetchExpenses({ search, category, fromDate, toDate, branchId }),
   });
 
   const addExpenseMutation = useMutation({
@@ -142,7 +148,7 @@ export default function ExpensesPage() {
       if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to add expense");
     },
     onSuccess: async () => {
-      toast.success("Expense recorded successfully");
+      toast.success(t("Expense recorded successfully"));
       setTitle("");
       setAmount("");
       setNote("");
@@ -152,7 +158,7 @@ export default function ExpensesPage() {
         queryClient.invalidateQueries({ queryKey: ["reports-overview"] }),
       ]);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   const updateExpenseMutation = useMutation({
@@ -178,11 +184,11 @@ export default function ExpensesPage() {
       if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to update expense");
     },
     onSuccess: async () => {
-      toast.success("Expense updated");
+      toast.success(t("Expense updated"));
       closeEditModal();
       await queryClient.invalidateQueries({ queryKey: ["expenses-module"] });
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   const deleteExpenseMutation = useMutation({
@@ -192,14 +198,14 @@ export default function ExpensesPage() {
       if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to delete expense");
     },
     onSuccess: async () => {
-      toast.success("Expense entry deleted");
+      toast.success(t("Expense entry deleted"));
       await queryClient.invalidateQueries({ queryKey: ["expenses-module"] });
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   function confirmAndDeleteExpense(expense: ExpenseItem) {
-    if (!window.confirm(`Delete expense "${expense.title}"?`)) return;
+    if (!window.confirm(t("Delete expense \"{title}\"?", { title: expense.title }))) return;
     deleteExpenseMutation.mutate(expense.id);
   }
 
@@ -242,33 +248,31 @@ export default function ExpensesPage() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <div onClick={applyCurrentMonthFilter} className="cursor-pointer">
           <StatCard
-            title="Monthly Expense Entries"
+            title={t("Monthly Expense Entries")}
             value={String(summary.current_month_expense_count)}
             accent="slate"
             icon={<Receipt size={15} />}
-            hint="Recorded bills this month"
+            hint={t("Recorded bills this month")}
           />
         </div>
         <div onClick={applyCurrentMonthFilter} className="cursor-pointer">
           <StatCard
-            title="Monthly Total Spent"
+            title={t("Monthly Total Spent")}
             value={formatTaka(summary.current_month_total_amount)}
             accent="red"
             icon={<DollarSign size={15} />}
-            hint="Total operational expenses"
+            hint={t("Total operational expenses")}
           />
         </div>
         <div onClick={applyCurrentMonthFilter} className="cursor-pointer">
           <StatCard
-            title="Top Spend Category"
-            value={
-              summary.current_month_top_category
-                ? `${summary.current_month_top_category} (${formatTaka(summary.current_month_top_category_total_amount)})`
-                : "N/A"
-            }
+            title={t("Top Spend Category")}
+            value={summary.current_month_top_category
+                ? `${t(summary.current_month_top_category)} (${formatTaka(summary.current_month_top_category_total_amount)})`
+                : "N/A"}
             accent="orange"
             icon={<Tag size={15} />}
-            hint="Highest expense category"
+            hint={t("Highest expense category")}
           />
         </div>
       </div>
@@ -277,20 +281,20 @@ export default function ExpensesPage() {
       <Card className="p-4">
         <div className="border-b border-slate-100 pb-3">
           <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-            Record New Operational Expense
+            {t("Record New Operational Expense")}
           </h3>
           <p className="text-xs text-slate-500">
-            Add rent, electricity, supplier purchases, or miscellaneous shop costs
+            {t("Rent, electricity, salaries and other shop costs. Payments to suppliers belong on the Suppliers page")}
           </p>
         </div>
 
         <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-12">
           <div className="xl:col-span-4">
-            <label htmlFor="expenses-expense-title" className="block text-xs font-medium text-slate-700">Expense Title *</label>
+            <label htmlFor="expenses-expense-title" className="block text-xs font-medium text-slate-700">{t("Expense Title *")}</label>
             <input
               id="expenses-expense-title"
               type="text"
-              placeholder="e.g. Shop monthly rent"
+              placeholder={t("e.g. Shop monthly rent")}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
@@ -298,7 +302,7 @@ export default function ExpensesPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label htmlFor="expenses-amount-currency-symbol" className="block text-xs font-medium text-slate-700">Amount ({getRuntimeSiteSettings().currency_symbol}) *</label>
+            <label htmlFor="expenses-amount-currency-symbol" className="block text-xs font-medium text-slate-700">{t("Amount ({currencySymbol}) *", { currencySymbol: getRuntimeSiteSettings().currency_symbol })}</label>
             <input
               id="expenses-amount-currency-symbol"
               type="number"
@@ -312,7 +316,7 @@ export default function ExpensesPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label htmlFor="expenses-category" className="block text-xs font-medium text-slate-700">Category *</label>
+            <label htmlFor="expenses-category" className="block text-xs font-medium text-slate-700">{t("Category *")}</label>
             <select
               id="expenses-category"
               value={expenseCategory}
@@ -321,14 +325,14 @@ export default function ExpensesPage() {
             >
               {expenseCategories.map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {t(c)}
                 </option>
               ))}
             </select>
           </div>
 
           <div className="xl:col-span-2">
-            <label htmlFor="expenses-expense-date" className="block text-xs font-medium text-slate-700">Expense Date *</label>
+            <label htmlFor="expenses-expense-date" className="block text-xs font-medium text-slate-700">{t("Expense Date *")}</label>
             <input
               id="expenses-expense-date"
               type="date"
@@ -347,7 +351,7 @@ export default function ExpensesPage() {
               className="h-9 w-full bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
             >
               <Plus size={14} />
-              Save Expense
+              {t("Save Expense")}
             </Button>
           </div>
         </div>
@@ -358,10 +362,10 @@ export default function ExpensesPage() {
         <div className="border-b border-slate-100 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-              Expense History Ledger
+              {t("Expense History Ledger")}
             </h3>
             <span className="text-xs text-slate-500 font-medium">
-              Total Recorded: <strong className="text-rose-600">{formatTaka(summary.total_amount)}</strong>
+              {t("Total Recorded:")} <strong className="text-rose-600">{formatTaka(summary.total_amount)}</strong>
             </span>
           </div>
 
@@ -370,7 +374,7 @@ export default function ExpensesPage() {
               <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search by title or note..."
+                placeholder={t("Search by title or note...")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 pl-8 pr-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
@@ -382,13 +386,15 @@ export default function ExpensesPage() {
               onChange={(e) => setCategory(e.target.value)}
               className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="">All Categories</option>
+              <option value="">{t("All Categories")}</option>
               {expenseCategories.map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {t(c)}
                 </option>
               ))}
             </select>
+
+            <BranchFilter value={branchId} onChange={setBranchId} />
 
             <input
               type="date"
@@ -396,7 +402,7 @@ export default function ExpensesPage() {
               onChange={(e) => setFromDate(e.target.value)}
               className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-2 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             />
-            <span className="text-xs text-slate-400">to</span>
+            <span className="text-xs text-slate-400">{t("to")}</span>
             <input
               type="date"
               value={toDate}
@@ -410,25 +416,25 @@ export default function ExpensesPage() {
           <table className="min-w-full text-xs">
             <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
-                <th className="p-3 text-left">Expense Title</th>
-                <th className="p-3 text-left">Category</th>
-                <th className="p-3 text-right">Amount</th>
-                <th className="p-3 text-left">Recorded By</th>
-                <th className="p-3 text-right">Date</th>
-                <th className="p-3 text-right">Actions</th>
+                <th className="p-3 text-left">{t("Expense Title")}</th>
+                <th className="p-3 text-left">{t("Category")}</th>
+                <th className="p-3 text-right">{t("Amount")}</th>
+                <th className="p-3 text-left">{t("Recorded By")}</th>
+                <th className="p-3 text-right">{t("Date")}</th>
+                <th className="p-3 text-right">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    Loading expenses...
+                    {t("Loading expenses...")}
                   </td>
                 </tr>
               ) : expenses.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    {isError ? "Could not load the expenses. Try again." : "No expense records found for current filters."}
+                    {isError ? t("Could not load the expenses. Try again.") : t("No expense records found for current filters.")}
                   </td>
                 </tr>
               ) : (
@@ -440,13 +446,16 @@ export default function ExpensesPage() {
                     </td>
                     <td className="p-3">
                       <Badge variant="purple" size="sm">
-                        {item.category}
+                        {t(item.category)}
                       </Badge>
                     </td>
                     <td className="p-3 text-right font-bold text-rose-600 tabular-nums">
                       {formatTaka(item.amount)}
                     </td>
-                    <td className="p-3 text-slate-500">{item.created_by_name || "System"}</td>
+                    <td className="p-3 text-slate-500">
+                      {item.created_by_name || t("System")}
+                      {branches.length > 1 ? <span className="block text-[11px]">{item.branch_name}</span> : null}
+                    </td>
                     <td className="p-3 text-right text-slate-400 tabular-nums text-[11px]">
                       {formatDateTime(item.created_at)}
                     </td>
@@ -456,7 +465,7 @@ export default function ExpensesPage() {
                           type="button"
                           onClick={() => startEditingExpense(item)}
                           className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-                          title="Edit expense"
+                          title={t("Edit expense")}
                         >
                           <Pencil size={13} />
                         </button>
@@ -465,7 +474,7 @@ export default function ExpensesPage() {
                           onClick={() => confirmAndDeleteExpense(item)}
                           disabled={deleteExpenseMutation.isPending}
                           className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors disabled:opacity-50"
-                          title="Delete expense"
+                          title={t("Delete expense")}
                         >
                           <Trash2 size={13} />
                         </button>
@@ -483,12 +492,12 @@ export default function ExpensesPage() {
       <Modal
         isOpen={isEditModalOpen}
         onClose={closeEditModal}
-        title="Edit Expense Record"
+        title={t("Edit Expense Record")}
         maxWidth="md"
       >
         <div className="p-5 space-y-4">
           <div>
-            <label htmlFor="expenses-expense-title-2" className="block text-xs font-medium text-slate-700">Expense Title *</label>
+            <label htmlFor="expenses-expense-title-2" className="block text-xs font-medium text-slate-700">{t("Expense Title *")}</label>
             <input
               id="expenses-expense-title-2"
               type="text"
@@ -500,7 +509,7 @@ export default function ExpensesPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="expenses-amount-currency-symbol-2" className="block text-xs font-medium text-slate-700">Amount ({getRuntimeSiteSettings().currency_symbol}) *</label>
+              <label htmlFor="expenses-amount-currency-symbol-2" className="block text-xs font-medium text-slate-700">{t("Amount ({currencySymbol}) *", { currencySymbol: getRuntimeSiteSettings().currency_symbol })}</label>
               <input
                 id="expenses-amount-currency-symbol-2"
                 type="number"
@@ -513,7 +522,7 @@ export default function ExpensesPage() {
             </div>
 
             <div>
-              <label htmlFor="expenses-category-2" className="block text-xs font-medium text-slate-700">Category *</label>
+              <label htmlFor="expenses-category-2" className="block text-xs font-medium text-slate-700">{t("Category *")}</label>
               <select
                 id="expenses-category-2"
                 value={editExpenseCategory}
@@ -522,7 +531,7 @@ export default function ExpensesPage() {
               >
                 {expenseCategories.map((c) => (
                   <option key={c} value={c}>
-                    {c}
+                    {t(c)}
                   </option>
                 ))}
               </select>
@@ -530,7 +539,7 @@ export default function ExpensesPage() {
           </div>
 
           <div>
-            <label htmlFor="expenses-expense-date-2" className="block text-xs font-medium text-slate-700">Expense Date</label>
+            <label htmlFor="expenses-expense-date-2" className="block text-xs font-medium text-slate-700">{t("Expense Date")}</label>
             <input
               id="expenses-expense-date-2"
               type="date"
@@ -541,13 +550,13 @@ export default function ExpensesPage() {
           </div>
 
           <div>
-            <label htmlFor="expenses-note" className="block text-xs font-medium text-slate-700">Note</label>
+            <label htmlFor="expenses-note" className="block text-xs font-medium text-slate-700">{t("Note")}</label>
             <input
               id="expenses-note"
               type="text"
               value={editNote}
               onChange={(e) => setEditNote(e.target.value)}
-              placeholder="Optional notes"
+              placeholder={t("Optional notes")}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
@@ -559,7 +568,7 @@ export default function ExpensesPage() {
               onClick={closeEditModal}
               disabled={updateExpenseMutation.isPending}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               variant="primary"
@@ -569,7 +578,7 @@ export default function ExpensesPage() {
               disabled={updateExpenseMutation.isPending}
               isLoading={updateExpenseMutation.isPending}
             >
-              Save Changes
+              {t("Save Changes")}
             </Button>
           </div>
         </div>

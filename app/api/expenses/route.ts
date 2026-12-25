@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { logAudit } from "@/lib/server/audit";
 import { roundMoney } from "@/lib/money";
 import { businessToday, isValidDateKey } from "@/lib/server/business-time";
+import { branchFilter, branchScope } from "@/lib/server/branches";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { EXPENSE_CATEGORIES, type ExpenseCategory, expenseSchema } from "@/lib/server/expenses";
@@ -24,6 +25,7 @@ interface ExpenseRow extends RowDataPacket {
   expense_date: string | Date;
   created_at: Date;
   created_by_name: string | null;
+  branch_name: string | null;
 }
 
 interface SummaryRow extends RowDataPacket {
@@ -79,8 +81,9 @@ export async function GET(request: NextRequest) {
       throw new ApiError(400, "Invalid expense category filter");
     }
 
-    const conditions: string[] = ["e.is_deleted = 0"];
-    const values: QueryParam[] = [];
+    const inScope = branchFilter(branchScope(user, searchParams), "e.branch_id");
+    const conditions: string[] = [`e.is_deleted = 0${inScope.sql}`];
+    const values: QueryParam[] = [...inScope.values];
 
     if (query) {
       conditions.push("(e.title LIKE ? OR e.note LIKE ?)");
@@ -122,9 +125,11 @@ export async function GET(request: NextRequest) {
            e.note,
            e.expense_date,
            e.created_at,
-           u.name AS created_by_name
+           u.name AS created_by_name,
+           b.name AS branch_name
          FROM expenses e
          LEFT JOIN users u ON u.id = e.created_by
+         LEFT JOIN branches b ON b.id = e.branch_id
          ${where}
          ORDER BY e.expense_date DESC, e.created_at DESC
          LIMIT ?`,
@@ -155,8 +160,8 @@ export async function GET(request: NextRequest) {
            COALESCE(SUM(e.amount), 0) AS total_amount
          FROM expenses e
          WHERE e.is_deleted = 0
-           AND e.expense_date BETWEEN ? AND LAST_DAY(?)`,
-        currentMonth,
+           AND e.expense_date BETWEEN ? AND LAST_DAY(?)${inScope.sql}`,
+        [...currentMonth, ...inScope.values],
       ),
       dbQuery<CurrentMonthCategoryRow[]>(
         `SELECT
@@ -164,11 +169,11 @@ export async function GET(request: NextRequest) {
            COALESCE(SUM(e.amount), 0) AS total_amount
          FROM expenses e
          WHERE e.is_deleted = 0
-           AND e.expense_date BETWEEN ? AND LAST_DAY(?)
+           AND e.expense_date BETWEEN ? AND LAST_DAY(?)${inScope.sql}
          GROUP BY e.category
          ORDER BY total_amount DESC
          LIMIT 1`,
-        currentMonth,
+        [...currentMonth, ...inScope.values],
       ),
     ]);
 
@@ -209,10 +214,11 @@ export async function POST(request: NextRequest) {
     const createdExpense = await withTransaction(async (conn) => {
       await conn.execute(
         `INSERT INTO expenses (
-          id, title, amount, category, note, expense_date, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+          id, branch_id, title, amount, category, note, expense_date, created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
         [
           expenseId,
+          user.branch_id,
           payload.title.trim(),
           roundMoney(payload.amount),
           payload.category,
@@ -231,9 +237,11 @@ export async function POST(request: NextRequest) {
            e.note,
            e.expense_date,
            e.created_at,
-           u.name AS created_by_name
+           u.name AS created_by_name,
+           b.name AS branch_name
          FROM expenses e
          LEFT JOIN users u ON u.id = e.created_by
+         LEFT JOIN branches b ON b.id = e.branch_id
          WHERE e.id = ?
          LIMIT 1`,
         [expenseId],

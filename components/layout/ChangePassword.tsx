@@ -3,11 +3,13 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 
 export function ChangePassword({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const t = useT();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeated, setRepeated] = useState("");
@@ -33,10 +35,10 @@ export function ChangePassword({ isOpen, onClose }: { isOpen: boolean; onClose: 
       }
     },
     onSuccess: () => {
-      toast.success("Password changed. Other devices were signed out");
+      toast.success(t("Password changed. Other devices were signed out"));
       close();
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   function submit(event: FormEvent) {
@@ -45,10 +47,10 @@ export function ChangePassword({ isOpen, onClose }: { isOpen: boolean; onClose: 
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={close} title="Change password" maxWidth="sm">
+    <Modal isOpen={isOpen} onClose={close} title={t("Change password")} maxWidth="sm">
       <form onSubmit={submit} className="space-y-4 p-5">
         <Input
-          label="Current password"
+          label={t("Current password")}
           type="password"
           autoComplete="current-password"
           required
@@ -56,18 +58,18 @@ export function ChangePassword({ isOpen, onClose }: { isOpen: boolean; onClose: 
           onChange={(event) => setCurrent(event.target.value)}
         />
         <Input
-          label="New password"
+          label={t("New password")}
           type="password"
           autoComplete="new-password"
           required
           minLength={8}
           maxLength={100}
-          hint="At least 8 characters"
+          hint={t("At least 8 characters")}
           value={next}
           onChange={(event) => setNext(event.target.value)}
         />
         <Input
-          label="Repeat new password"
+          label={t("Repeat new password")}
           type="password"
           autoComplete="new-password"
           required
@@ -77,7 +79,7 @@ export function ChangePassword({ isOpen, onClose }: { isOpen: boolean; onClose: 
         />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={close}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button
             type="submit"
@@ -85,7 +87,7 @@ export function ChangePassword({ isOpen, onClose }: { isOpen: boolean; onClose: 
             isLoading={mutation.isPending}
             disabled={mutation.isPending || !current || next.length < 8 || next !== repeated}
           >
-            Change password
+            {t("Change password")}
           </Button>
         </div>
       </form>

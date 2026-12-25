@@ -7,6 +7,7 @@ import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import { z } from "zod";
 import { Lock, Mail, ShieldCheck, Store } from "lucide-react";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/Button";
 import { AppVersion } from "@/components/common/AppVersion";
 import { safeNextPath } from "@/lib/safe-next-path";
@@ -33,6 +34,7 @@ type LoginFormProps = {
 };
 
 export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) {
+  const t = useT();
   const router = useRouter();
   const [isCheckingSession, setIsCheckingSession] = useState(mayBeSignedIn);
 
@@ -85,7 +87,7 @@ export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) 
       | null;
 
     if (!res.ok || !payload?.success) {
-      toast.error(payload?.message ?? "Invalid credentials. Please verify and try again.");
+      toast.error(payload?.message ? t(payload.message) : t("Invalid credentials. Please verify and try again."));
       return;
     }
 
@@ -96,7 +98,7 @@ export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) 
       // Ignore storage cleanup failures.
     }
 
-    toast.success("Authentication successful");
+    toast.success(t("Authentication successful"));
 
     router.replace(nextPath());
     router.refresh();
@@ -107,7 +109,7 @@ export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) 
       <div className="flex min-h-screen items-center justify-center bg-slate-950">
         <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 px-6 py-3.5 text-xs font-medium text-slate-300 shadow-xl backdrop-blur-md">
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-600 border-t-white" />
-          Checking your session...
+          {t("Checking your session...")}
         </div>
       </div>
     );
@@ -132,7 +134,7 @@ export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) 
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div>
-            <label htmlFor="login-email" className="mb-1.5 block text-xs font-medium text-slate-300">Work Email</label>
+            <label htmlFor="login-email" className="mb-1.5 block text-xs font-medium text-slate-300">{t("Work Email")}</label>
             <div className="relative">
               <span className="pointer-events-none absolute left-3 top-2.5 text-slate-500">
                 <Mail size={15} />
@@ -147,12 +149,12 @@ export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) 
               />
             </div>
             {errors.email?.message ? (
-              <p className="mt-1 text-[11px] font-medium text-rose-400">{errors.email.message}</p>
+              <p className="mt-1 text-[11px] font-medium text-rose-400">{t(errors.email.message)}</p>
             ) : null}
           </div>
 
           <div>
-            <label htmlFor="login-password" className="mb-1.5 block text-xs font-medium text-slate-300">Password</label>
+            <label htmlFor="login-password" className="mb-1.5 block text-xs font-medium text-slate-300">{t("Password")}</label>
             <div className="relative">
               <span className="pointer-events-none absolute left-3 top-2.5 text-slate-500">
                 <Lock size={15} />
@@ -167,7 +169,7 @@ export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) 
               />
             </div>
             {errors.password?.message ? (
-              <p className="mt-1 text-[11px] font-medium text-rose-400">{errors.password.message}</p>
+              <p className="mt-1 text-[11px] font-medium text-rose-400">{t(errors.password.message)}</p>
             ) : null}
           </div>
 
@@ -180,19 +182,19 @@ export function LoginForm({ siteName, tagline, mayBeSignedIn }: LoginFormProps) 
               disabled={isSubmitting}
               isLoading={isSubmitting}
             >
-              Login
+              {t("Login")}
             </Button>
           </div>
         </form>
 
         <div className="mt-6 flex items-center justify-center gap-1.5 border-t border-slate-800/80 pt-4 text-[11px] text-slate-400">
           <ShieldCheck size={13} className="text-emerald-400" />
-          <span>Encrypted Session</span>
+          <span>{t("Encrypted Session")}</span>
         </div>
       </div>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 px-4 text-center text-xs text-slate-500">
-        ShopERP <AppVersion /> • Developed by{" "}
+        ShopERP <AppVersion /> {t("• Developed by")}{" "}
         <a
           href="https://facebook.com/abdullahalmasud.khan.1"
           target="_blank"

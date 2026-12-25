@@ -41,8 +41,8 @@ async function run() {
 
     await connection.execute(
       `INSERT INTO users (
-        id, name, email, password_hash, role, is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'admin', 1, NOW(), NOW())`,
+        id, name, email, password_hash, role, branch_id, is_active, created_at, updated_at
+      ) SELECT ?, ?, ?, ?, 'admin', id, 1, NOW(), NOW() FROM branches WHERE is_default = 1`,
       [randomUUID(), name, email, passwordHash],
     );
 

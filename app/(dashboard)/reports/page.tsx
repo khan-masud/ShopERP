@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { FileSpreadsheet, FileText, Printer } from "lucide-react";
+import { useT } from "@/components/providers/LanguageProvider";
+import { BranchFilter } from "@/components/common/BranchFilter";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -32,6 +34,7 @@ import {
   type GroupBy,
   type ReportRange,
 } from "@/lib/report-ranges";
+import { useBranches } from "@/lib/use-branches";
 import { formatDate, formatTaka, shopDateKey } from "@/lib/utils";
 
 const templateLabels = {
@@ -42,6 +45,7 @@ const templateLabels = {
   customer: "Customer Report",
   profit: "Profit Report",
   payment: "Payment Report",
+  supplier: "Supplier Report",
 };
 
 type ReportTemplateKey = keyof typeof templateLabels;
@@ -70,6 +74,9 @@ type TemplateReportResponse = {
     gross_profit: number;
     net_profit: number;
     outstanding_due: number;
+    supplier_purchases: number;
+    supplier_payments: number;
+    supplier_due: number;
     today_due_amount: number;
     today_due_customers: number;
     total_customers: number;
@@ -106,7 +113,7 @@ const presets = {
 
 type RangePreset = keyof typeof presets | "custom";
 
-type ReportFilters = ReportRange & { template: ReportTemplateKey; preset: RangePreset };
+type ReportFilters = ReportRange & { branchId: string; template: ReportTemplateKey; preset: RangePreset };
 
 const specialReports = [
   { key: "daily", title: "Daily Report", range: () => lastDays(1) },
@@ -119,12 +126,16 @@ const specialReports = [
   { key: "last_12_month", title: "Last 12 Months Report", range: () => lastDays(365, "month") },
 ];
 
+/** Their cells hold words of the app, not names that people typed. */
+const TRANSLATED_COLUMNS = new Set(["Type", "Change Type", "Category", "Method"]);
+
 const SCREEN_PAGE_SIZE = 20;
 const EXPORT_PAGE_SIZE = 200;
 const MAX_EXPORT_PAGES = 100;
 
 const defaultFilters = (): ReportFilters => ({
   template: "selling",
+  branchId: "all",
   preset: "today",
   ...presets.today.range(),
 });
@@ -199,6 +210,12 @@ function getSummaryItemsForTemplate(
           accent: "blue" as const,
         })),
       ];
+    case "supplier":
+      return [
+        { label: "Goods Received", value: formatTaka(summary.supplier_purchases), accent: "blue" as const },
+        { label: "Paid to Suppliers", value: formatTaka(summary.supplier_payments), accent: "green" as const },
+        { label: "Due to Suppliers", value: formatTaka(summary.supplier_due), accent: "red" as const },
+      ];
     case "profit":
       return [
         { label: "Sales Total", value: formatTaka(summary.sales_total), accent: "blue" as const },
@@ -217,6 +234,7 @@ async function fetchTemplateReport(filters: ReportFilters, page: number, pageSiz
     from: filters.from,
     to: filters.to,
     groupBy: filters.groupBy,
+    branchId: filters.branchId,
     page: String(page),
     pageSize: String(pageSize),
   });
@@ -232,7 +250,7 @@ async function fetchTemplateReport(filters: ReportFilters, page: number, pageSiz
 }
 
 /** The screen shows one page, but paper and files need every row. */
-async function loadFullReport(filters: ReportFilters): Promise<ReportDocument> {
+async function loadFullReport(filters: ReportFilters, branchName: string | null): Promise<ReportDocument> {
   const first = await fetchTemplateReport(filters, 1, EXPORT_PAGE_SIZE);
   if (first.pagination.total_pages > MAX_EXPORT_PAGES) {
     throw new Error("This report is too long to export. Choose a shorter range or group by month");
@@ -244,7 +262,7 @@ async function loadFullReport(filters: ReportFilters): Promise<ReportDocument> {
   }
 
   return {
-    title: templateLabels[filters.template],
+    title: branchName ? `${templateLabels[filters.template]}, ${branchName}` : templateLabels[filters.template],
     fileName: `report-${filters.template}-${filters.from}-to-${filters.to}`,
     from: filters.from,
     to: filters.to,
@@ -256,8 +274,10 @@ async function loadFullReport(filters: ReportFilters): Promise<ReportDocument> {
 }
 
 export default function ReportsPage() {
+  const t = useT();
   const [draftFilters, setDraftFilters] = useState<ReportFilters>(defaultFilters);
   const [appliedFilters, setAppliedFilters] = useState<ReportFilters>(defaultFilters);
+  const { branches } = useBranches();
   const [tablePage, setTablePage] = useState(1);
   const [isExporting, setIsExporting] = useState(false);
   const [showSpecialCustomRange, setShowSpecialCustomRange] = useState(false);
@@ -271,6 +291,7 @@ export default function ReportsPage() {
     queryKey: ["template-report", appliedFilters, tablePage],
     queryFn: () => fetchTemplateReport(appliedFilters, tablePage),
   });
+  const branchName = branches.find((branch) => branch.id === appliedFilters.branchId)?.name ?? null;
   const table = reportData ? toTable(reportData.table) : null;
 
   function applyFilters(next: ReportFilters) {
@@ -281,7 +302,7 @@ export default function ReportsPage() {
 
   function handleGenerate() {
     if (!isValidRange(draftFilters.from, draftFilters.to)) {
-      toast.error("Please select a valid date range.");
+      toast.error(t("Please select a valid date range."));
       return;
     }
 
@@ -297,9 +318,9 @@ export default function ReportsPage() {
   async function exportWith(action: (report: ReportDocument) => Promise<unknown> | unknown) {
     setIsExporting(true);
     try {
-      await action(await loadFullReport(appliedFilters));
+      await action(await loadFullReport(appliedFilters, branchName));
     } catch (error) {
-      toast.error((error as Error).message);
+      toast.error(t((error as Error).message));
     } finally {
       setIsExporting(false);
     }
@@ -314,7 +335,7 @@ export default function ReportsPage() {
   function handleExportPdf() {
     void exportWith(async (report) => {
       if ((await exportReportPdf(report)) === "print") {
-        toast("This report has Bangla text. Choose “Save as PDF” in the print window", { duration: 8000 });
+        toast(t("This report has Bangla text. Choose “Save as PDF” in the print window"), { duration: 8000 });
       }
     });
   }
@@ -325,11 +346,16 @@ export default function ReportsPage() {
 
   function openSpecialReport(key: string, label: string, range: ReportRange) {
     if (!isValidRange(range.from, range.to)) {
-      toast.error("Please enter a valid custom range");
+      toast.error(t("Please enter a valid custom range"));
       return;
     }
 
-    const params = new URLSearchParams({ key, label, ...fitGrouping(range) });
+    const params = new URLSearchParams({
+      key,
+      label,
+      branchId: appliedFilters.branchId,
+      ...fitGrouping(range),
+    });
     window.open(`/reports/special-preview?${params.toString()}`, "_blank", "noopener,noreferrer");
   }
 
@@ -341,9 +367,14 @@ export default function ReportsPage() {
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-            Report Parameters
+            {t("Report Parameters")}
           </h3>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            <BranchFilter
+              value={draftFilters.branchId}
+              onChange={(branchId) => applyFilters({ ...draftFilters, branchId })}
+              className="mr-2 h-7 rounded-md border border-slate-300/90 bg-white px-2 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
             {(Object.keys(presets) as Array<keyof typeof presets>).map((preset) => (
               <button
                 key={preset}
@@ -355,7 +386,7 @@ export default function ReportsPage() {
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                 }`}
               >
-                {presets[preset].label}
+                {t(presets[preset].label)}
               </button>
             ))}
           </div>
@@ -363,7 +394,7 @@ export default function ReportsPage() {
 
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-12">
           <div className="xl:col-span-3">
-            <label htmlFor="reports-template" className="block text-xs font-medium text-slate-700">Template</label>
+            <label htmlFor="reports-template" className="block text-xs font-medium text-slate-700">{t("Template")}</label>
             <select
               id="reports-template"
               value={draftFilters.template}
@@ -377,14 +408,14 @@ export default function ReportsPage() {
             >
               {Object.entries(templateLabels).map(([key, label]) => (
                 <option key={key} value={key}>
-                  {label}
+                  {t(label)}
                 </option>
               ))}
             </select>
           </div>
 
           <div className="xl:col-span-2">
-            <label htmlFor="reports-from-date" className="block text-xs font-medium text-slate-700">From Date</label>
+            <label htmlFor="reports-from-date" className="block text-xs font-medium text-slate-700">{t("From Date")}</label>
             <input
               id="reports-from-date"
               type="date"
@@ -401,7 +432,7 @@ export default function ReportsPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label htmlFor="reports-to-date" className="block text-xs font-medium text-slate-700">To Date</label>
+            <label htmlFor="reports-to-date" className="block text-xs font-medium text-slate-700">{t("To Date")}</label>
             <input
               id="reports-to-date"
               type="date"
@@ -418,7 +449,7 @@ export default function ReportsPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Grouping</label>
+            <label className="block text-xs font-medium text-slate-700">{t("Grouping")}</label>
             {showCustomGroupByControl ? (
               <select
                 value={draftFilters.groupBy}
@@ -430,12 +461,12 @@ export default function ReportsPage() {
                 }
                 className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
               >
-                <option value="day">By Day</option>
-                <option value="month">By Month</option>
+                <option value="day">{t("By Day")}</option>
+                <option value="month">{t("By Month")}</option>
               </select>
             ) : (
               <div className="mt-1 flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 text-xs text-slate-600">
-                {draftFilters.groupBy === "day" ? "Day-wise" : "Month-wise"}
+                {draftFilters.groupBy === "day" ? t("Day-wise") : t("Month-wise")}
               </div>
             )}
           </div>
@@ -446,7 +477,7 @@ export default function ReportsPage() {
               size="sm"
               className="h-9 flex-1 bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
             >
-              Generate Report
+              {t("Generate Report")}
             </Button>
             <Button
               variant="ghost"
@@ -454,7 +485,7 @@ export default function ReportsPage() {
               onClick={handleReset}
               className="h-9 text-slate-500 hover:bg-slate-100"
             >
-              Reset
+              {t("Reset")}
             </Button>
           </div>
         </div>
@@ -463,12 +494,12 @@ export default function ReportsPage() {
       {/* Generated Report Summary Stats */}
       {reportLoading ? (
         <Card className="p-8 text-center text-xs text-slate-400">
-          Generating template analysis...
+          {t("Generating template analysis...")}
         </Card>
       ) : null}
       {reportError ? (
         <Card className="p-8 text-center text-xs text-rose-600">
-          {reportError.message}
+          {t(reportError.message)}
         </Card>
       ) : null}
 
@@ -476,7 +507,7 @@ export default function ReportsPage() {
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             {getSummaryItemsForTemplate(appliedFilters.template, reportData.summary).map((item, i) => (
-              <StatCard key={i} title={item.label} value={item.value} accent={item.accent} />
+              <StatCard key={i} title={t(item.label)} value={item.value} accent={item.accent} />
             ))}
           </div>
 
@@ -486,14 +517,14 @@ export default function ReportsPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-bold tracking-tight text-slate-900">
-                    {table.title}
+                    {t(table.title)}
                   </h3>
                   <Badge variant="slate" size="sm">
-                    {reportData.pagination.total_rows} Rows
+                    {t("{totalRows} Rows", { totalRows: reportData.pagination.total_rows })}
                   </Badge>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Period: {formatDate(appliedFilters.from)} &ndash; {formatDate(appliedFilters.to)} &bull; Grouped by {appliedFilters.groupBy === "day" ? "Day" : "Month"}
+                  {t("Period: {date} – {date2} • Grouped by: {grouping}", { date: formatDate(appliedFilters.from), date2: formatDate(appliedFilters.to), grouping: appliedFilters.groupBy === "day" ? t("Day") : t("Month") })}
                 </p>
               </div>
 
@@ -506,7 +537,7 @@ export default function ReportsPage() {
                   className="border-slate-200 bg-white hover:bg-slate-50 shadow-2xs text-xs font-medium"
                 >
                   <Printer size={13} />
-                  Print
+                  {t("Print")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -516,7 +547,7 @@ export default function ReportsPage() {
                   className="border-slate-200 bg-white hover:bg-slate-50 shadow-2xs text-xs font-medium"
                 >
                   <FileText size={13} />
-                  Export PDF
+                  {t("Export PDF")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -526,7 +557,7 @@ export default function ReportsPage() {
                   className="border-slate-200 bg-white hover:bg-slate-50 shadow-2xs text-xs font-medium"
                 >
                   <FileSpreadsheet size={13} />
-                  Export Excel
+                  {t("Export Excel")}
                 </Button>
               </div>
             </div>
@@ -540,7 +571,7 @@ export default function ReportsPage() {
                         key={column}
                         className={`p-3 ${isNumericColumn(table, index) ? "text-right" : "text-left"}`}
                       >
-                        {column}
+                        {t(column)}
                       </th>
                     ))}
                   </tr>
@@ -549,7 +580,7 @@ export default function ReportsPage() {
                   {table.rows.length === 0 ? (
                     <tr>
                       <td colSpan={table.columns.length} className="p-8 text-center text-slate-400">
-                        No data available for this date range.
+                        {t("No data available for this date range.")}
                       </td>
                     </tr>
                   ) : (
@@ -564,7 +595,7 @@ export default function ReportsPage() {
                                 : "text-left text-slate-700"
                             }`}
                           >
-                            {cell.text}
+                            {TRANSLATED_COLUMNS.has(table.columns[cellIndex]) ? t(cell.text) : cell.text}
                           </td>
                         ))}
                       </tr>
@@ -577,7 +608,7 @@ export default function ReportsPage() {
             {/* Pagination footer */}
             <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
               <span>
-                Page {reportData.pagination.page} of {reportData.pagination.total_pages}
+                {t("Page {page} of {totalPages}", { page: reportData.pagination.page, totalPages: reportData.pagination.total_pages })}
               </span>
               <div className="flex gap-1">
                 <Button
@@ -586,7 +617,7 @@ export default function ReportsPage() {
                   disabled={!reportData.pagination.has_prev}
                   onClick={() => setTablePage((prev) => Math.max(prev - 1, 1))}
                 >
-                  Previous
+                  {t("Previous")}
                 </Button>
                 <Button
                   size="xs"
@@ -594,7 +625,7 @@ export default function ReportsPage() {
                   disabled={!reportData.pagination.has_next}
                   onClick={() => setTablePage((prev) => prev + 1)}
                 >
-                  Next
+                  {t("Next")}
                 </Button>
               </div>
             </div>
@@ -606,10 +637,10 @@ export default function ReportsPage() {
       <Card className="p-4 space-y-4">
         <div className="border-b border-slate-100 pb-3">
           <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-            Pre-Formatted Executive Summary Reports
+            {t("Pre-Formatted Executive Summary Reports")}
           </h3>
           <p className="text-xs text-slate-500">
-            Open comprehensive multi-dimensional reports in a new printable preview window
+            {t("Open comprehensive multi-dimensional reports in a new printable preview window")}
           </p>
         </div>
 
@@ -617,12 +648,12 @@ export default function ReportsPage() {
           {specialReports.map((report) => (
             <SpecialReportButton
               key={report.key}
-              title={report.title}
+              title={t(report.title)}
               onClick={() => openSpecialReport(report.key, report.title, report.range())}
             />
           ))}
           <SpecialReportButton
-            title="Custom Range Report"
+            title={t("Custom Range Report")}
             onClick={() => setShowSpecialCustomRange(true)}
           />
         </div>
@@ -630,7 +661,7 @@ export default function ReportsPage() {
         {showSpecialCustomRange ? (
           <div className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 md:grid-cols-4">
             <div>
-              <label htmlFor="reports-custom-from" className="block text-xs font-medium text-slate-700">Custom From</label>
+              <label htmlFor="reports-custom-from" className="block text-xs font-medium text-slate-700">{t("Custom From")}</label>
               <input
                 id="reports-custom-from"
                 type="date"
@@ -640,7 +671,7 @@ export default function ReportsPage() {
               />
             </div>
             <div>
-              <label htmlFor="reports-custom-to" className="block text-xs font-medium text-slate-700">Custom To</label>
+              <label htmlFor="reports-custom-to" className="block text-xs font-medium text-slate-700">{t("Custom To")}</label>
               <input
                 id="reports-custom-to"
                 type="date"
@@ -650,15 +681,15 @@ export default function ReportsPage() {
               />
             </div>
             <div>
-              <label htmlFor="reports-group-by" className="block text-xs font-medium text-slate-700">Group By</label>
+              <label htmlFor="reports-group-by" className="block text-xs font-medium text-slate-700">{t("Group By")}</label>
               <select
                 id="reports-group-by"
                 value={specialRange.groupBy}
                 onChange={(e) => setSpecialRange((prev) => ({ ...prev, groupBy: e.target.value as GroupBy }))}
                 className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
               >
-                <option value="day">By Day</option>
-                <option value="month">By Month</option>
+                <option value="day">{t("By Day")}</option>
+                <option value="month">{t("By Month")}</option>
               </select>
             </div>
             <div className="flex items-end">
@@ -666,7 +697,7 @@ export default function ReportsPage() {
                 className="h-9 w-full bg-primary hover:bg-primary-hover text-white font-semibold"
                 onClick={() => openSpecialReport("custom", "Custom Range Report", specialRange)}
               >
-                Open Custom Report
+                {t("Open Custom Report")}
               </Button>
             </div>
           </div>
@@ -678,6 +709,7 @@ export default function ReportsPage() {
 
 
 function SpecialReportButton({ title, onClick }: { title: string; onClick: () => void }) {
+  const t = useT();
   return (
     <button
       type="button"
@@ -685,7 +717,7 @@ function SpecialReportButton({ title, onClick }: { title: string; onClick: () =>
       className="rounded-xl border border-slate-200/90 bg-slate-50/40 p-3.5 text-left transition hover:border-slate-900 hover:bg-white hover:shadow-xs"
     >
       <p className="text-xs font-bold text-slate-900">{title}</p>
-      <p className="mt-0.5 text-[11px] text-slate-500">Open in a new tab</p>
+      <p className="mt-0.5 text-[11px] text-slate-500">{t("Open in a new tab")}</p>
     </button>
   );
 }

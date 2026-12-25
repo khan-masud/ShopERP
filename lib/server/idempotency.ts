@@ -1,6 +1,7 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { sha256 } from "@/lib/server/crypto";
+import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 
 const IDEMPOTENCY_MIN_LENGTH = 8;
@@ -183,4 +184,35 @@ export async function completeIdempotentRequest(conn: PoolConnection, args: Comp
   if (result.affectedRows !== 1) {
     throw new ApiError(409, "Failed to finalize idempotent request");
   }
+}
+
+/**
+ * Runs work in one transaction, and only once for a request that is sent again with the
+ * same key. The status is 201 for new work and 200 for a repeated answer.
+ */
+export async function runOnce<T>(
+  request: NextRequest,
+  userId: string,
+  scope: string,
+  payload: unknown,
+  work: (conn: PoolConnection) => Promise<T>,
+): Promise<{ data: T; status: 200 | 201 }> {
+  const key = readIdempotencyKey(request);
+  const requestHash = key ? buildIdempotencyHash(payload) : null;
+
+  return withTransaction(async (conn) => {
+    if (!key || !requestHash) {
+      return { data: await work(conn), status: 201 };
+    }
+
+    const args = { userId, scope, key, requestHash };
+    const replay = await beginIdempotentRequest<T>(conn, args);
+    if (replay.replayed) {
+      return { data: replay.response, status: 200 };
+    }
+
+    const data = await work(conn);
+    await completeIdempotentRequest(conn, { ...args, response: data });
+    return { data, status: 201 };
+  });
 }

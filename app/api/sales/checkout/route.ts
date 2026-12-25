@@ -4,7 +4,9 @@ import { z } from "zod";
 import { loyaltyPointsFor } from "@/lib/loyalty";
 import { roundMoney } from "@/lib/money";
 import { priceSale } from "@/lib/pricing";
+import { roundQuantity } from "@/lib/quantity";
 import { logAudit } from "@/lib/server/audit";
+import { requireActiveBranch } from "@/lib/server/branches";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import {
@@ -21,12 +23,20 @@ import {
   settlePayment,
 } from "@/lib/server/payments";
 import { assertPermission } from "@/lib/server/permissions";
-import { cleanText, readJson } from "@/lib/server/request";
-import { requireUserFromRequest } from "@/lib/server/require-user";
+import { positiveQuantitySchema } from "@/lib/server/products";
+import { cleanText, isDuplicateEntry, readJson } from "@/lib/server/request";
+import { requireUserFromRequest, type SessionUser } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { refreshClosedShift, shiftAt, shiftForMoney } from "@/lib/server/shifts";
 import { getSiteSettingsProfile } from "@/lib/server/site-settings";
+import { assertQuantityFits, changeStock, lockProducts } from "@/lib/server/stock";
 
 const VIP_SPEND_THRESHOLD = 10_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a sale made without a connection can wait before it is sent. */
+const OFFLINE_SALE_MAX_DAYS = 14;
+/** A till without a connection can still show a price that was replaced this long ago. */
+const OLD_PRICE_MAX_DAYS = 30;
 
 const checkoutSchema = z.object({
   /** Leave the phone out for a walk-in customer who pays in full. */
@@ -46,12 +56,26 @@ const checkoutSchema = z.object({
     .array(
       z.object({
         product_id: z.string().min(10).max(36),
-        quantity: z.number().int().positive().max(1_000_000),
+        quantity: positiveQuantitySchema,
+        /** The price the customer paid. Only used for a sale made offline. */
+        unit_price: moneySchema.optional(),
       }),
     )
     .min(1)
     .max(500),
-});
+  /** The till's own number for this sale. The same number is never saved twice. */
+  client_ref: z.string().trim().regex(/^[A-Za-z0-9-]{8,60}$/, "Invalid sale number").optional(),
+  /**
+   * For a sale that already happened while there was no connection. The goods and the
+   * money have changed hands, so missing stock or a newer price does not stop it.
+   */
+  offline: z
+    .object({
+      sold_at: z.iso.datetime(),
+      branch_id: z.string().min(10).max(36),
+    })
+    .optional(),
+}).refine((sale) => !sale.offline || sale.client_ref, "An offline sale needs its own number");
 
 interface CustomerRow extends RowDataPacket {
   id: string;
@@ -59,13 +83,9 @@ interface CustomerRow extends RowDataPacket {
   address: string | null;
 }
 
-interface ProductRow extends RowDataPacket {
-  id: string;
-  name: string;
-  buy_price: string;
-  sell_price: string;
-  stock: number;
-  is_active: number;
+interface KnownSaleRow extends RowDataPacket {
+  id: number;
+  created_by: string;
 }
 
 type CheckoutResponse = {
@@ -124,6 +144,51 @@ async function findOrCreateCustomer(
   return rows[0];
 }
 
+type Offline = NonNullable<z.output<typeof checkoutSchema>["offline"]>;
+
+function offlineSaleTime(offline: Offline) {
+  const soldAt = new Date(offline.sold_at);
+  const age = Date.now() - soldAt.getTime();
+
+  if (age > OFFLINE_SALE_MAX_DAYS * DAY_MS) {
+    throw new ApiError(422, `An offline sale has to be sent within ${OFFLINE_SALE_MAX_DAYS} days`);
+  }
+
+  // The clock of a till can run ahead. A sale is never in the future.
+  return age < 0 ? new Date() : soldAt;
+}
+
+function assertOfflineBranch(offline: Offline, user: SessionUser) {
+  if (user.role !== "admin" && offline.branch_id !== user.branch_id) {
+    throw new ApiError(409, "This sale was made in another branch. Work there again to save it");
+  }
+}
+
+/** The price on the till counts when it really was the price of this product lately. */
+async function assertRecentPrice(conn: PoolConnection, productId: string, price: number, name: string) {
+  const [rows] = await conn.query<RowDataPacket[]>(
+    `SELECT 1 FROM product_prices
+     WHERE product_id = ? AND sell_price = ? AND replaced_at >= ?
+     LIMIT 1`,
+    [productId, price, new Date(Date.now() - OLD_PRICE_MAX_DAYS * DAY_MS)],
+  );
+  if (rows.length === 0) {
+    throw new ApiError(409, `${name} was never sold for ${price.toFixed(2)}. Check the price`);
+  }
+}
+
+async function findSaleByRef(conn: PoolConnection, ref: string, user: SessionUser) {
+  const [rows] = await conn.query<KnownSaleRow[]>(
+    "SELECT id, created_by FROM sales WHERE client_ref = ? LIMIT 1",
+    [ref],
+  );
+  if (rows[0] && rows[0].created_by !== user.id) {
+    throw new ApiError(409, "This offline sale was already saved by someone else");
+  }
+
+  return rows[0]?.id ?? null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const user = await requireUserFromRequest(request);
@@ -136,12 +201,36 @@ export async function POST(request: NextRequest) {
 
     // The same product can be sent on more than one line, for example after two scans.
     const quantities = new Map<string, number>();
+    const tillPrices = new Map<string, number>();
     for (const item of payload.items) {
-      quantities.set(item.product_id, (quantities.get(item.product_id) ?? 0) + item.quantity);
+      quantities.set(
+        item.product_id,
+        roundQuantity((quantities.get(item.product_id) ?? 0) + item.quantity),
+      );
+      if (item.unit_price !== undefined) {
+        tillPrices.set(item.product_id, item.unit_price);
+      }
     }
+
+    const { offline } = payload;
+    if (offline) {
+      assertOfflineBranch(offline, user);
+    }
+    const soldAt = offline ? offlineSaleTime(offline) : new Date();
+    const branch = offline
+      ? await requireActiveBranch(offline.branch_id)
+      : { id: user.branch_id, name: user.branch_name };
 
     const result = await withTransaction<{ replayed: boolean; data: CheckoutResponse }>(
       async (conn) => {
+        // The till may have tried this sale online first and never got the answer.
+        const known = offline && payload.client_ref
+          ? await findSaleByRef(conn, payload.client_ref, user)
+          : null;
+        if (known) {
+          return { replayed: true, data: { sale_id: known } as CheckoutResponse };
+        }
+
         if (idempotencyKey && idempotencyHash) {
           const replay = await beginIdempotentRequest<CheckoutResponse>(conn, {
             userId: user.id,
@@ -155,6 +244,9 @@ export async function POST(request: NextRequest) {
           }
         }
 
+        const offlineShift = offline ? await shiftAt(conn, user, soldAt) : null;
+        const shiftId = offline ? (offlineShift?.id ?? null) : await shiftForMoney(conn, user);
+
         const customerPhone = cleanText(payload.customer_phone);
         const customer = customerPhone
           ? await findOrCreateCustomer(
@@ -166,26 +258,16 @@ export async function POST(request: NextRequest) {
           : null;
         const customerId = customer?.id ?? null;
 
-        // Every checkout locks products in the same order, so two tills selling the
-        // same goods wait for each other instead of blocking each other.
-        const productIds = [...quantities.keys()].sort();
-        const [productRows] = await conn.query<ProductRow[]>(
-          `SELECT id, name, buy_price, sell_price, stock, is_active
-           FROM products
-           WHERE id IN (?)
-           ORDER BY id
-           FOR UPDATE`,
-          [productIds],
-        );
-        const productById = new Map(productRows.map((row) => [row.id, row]));
+        const products = await lockProducts(conn, [...quantities.keys()], branch.id);
 
         const lines = [...quantities].map(([productId, quantity]) => {
-          const product = productById.get(productId);
-          if (!product || product.is_active !== 1) {
+          const product = products.get(productId);
+          if (!product || (product.is_active !== 1 && !offline)) {
             throw new ApiError(404, `Product ${productId} not found`);
           }
 
-          if (product.stock < quantity) {
+          assertQuantityFits(product, quantity);
+          if (product.stock < quantity && !offline) {
             throw new ApiError(
               400,
               `Insufficient stock for ${product.name}: ${product.stock} left, ${quantity} in the cart`,
@@ -196,9 +278,16 @@ export async function POST(request: NextRequest) {
             product,
             quantity,
             buyPrice: Number(product.buy_price),
-            sellPrice: Number(product.sell_price),
+            sellPrice: (offline && tillPrices.get(productId)) || Number(product.sell_price),
+            isShort: product.stock < quantity,
           };
         });
+
+        for (const line of lines) {
+          if (line.sellPrice !== Number(line.product.sell_price)) {
+            await assertRecentPrice(conn, line.product.id, line.sellPrice, line.product.name);
+          }
+        }
 
         const price = priceSale({
           lines: lines.map((line) => ({ unitPrice: line.sellPrice, quantity: line.quantity })),
@@ -240,13 +329,16 @@ export async function POST(request: NextRequest) {
 
         const [saleResult] = await conn.execute<ResultSetHeader>(
           `INSERT INTO sales (
-            customer_id, customer_name, customer_phone, customer_address,
+            branch_id, client_ref, is_offline, customer_id, customer_name, customer_phone, customer_address,
             subtotal, discount_percent, discount_amount,
             vat_mode, vat_percent, vat_amount, rounding_amount,
             total, original_total, tendered, paid, due, note,
             created_by, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
+            branch.id,
+            payload.client_ref ?? null,
+            offline ? 1 : 0,
             customerId,
             customer?.name ?? cleanText(payload.customer_name),
             customerPhone,
@@ -265,19 +357,18 @@ export async function POST(request: NextRequest) {
             payment.due,
             cleanText(payload.note),
             user.id,
+            soldAt,
           ],
         );
 
         const saleId = saleResult.insertId;
 
         for (const [index, line] of lines.entries()) {
-          const stockAfter = line.product.stock - line.quantity;
-
           await conn.execute(
             `INSERT INTO sale_items (
               id, sale_id, product_id, product_name,
               quantity, original_quantity, buy_price, sell_price, total, net_total, created_at
-            ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+            ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               saleId,
               line.product.id,
@@ -288,43 +379,38 @@ export async function POST(request: NextRequest) {
               line.sellPrice,
               roundMoney(line.sellPrice * line.quantity),
               price.lineNets[index],
+              soldAt,
             ],
           );
 
-          await conn.execute(`UPDATE products SET stock = ?, updated_at = NOW() WHERE id = ?`, [
-            stockAfter,
-            line.product.id,
-          ]);
-
-          await conn.execute(
-            `INSERT INTO stock_history (
-              id, product_id, product_name, change_type,
-              quantity_change, quantity_before, quantity_after,
-              note, created_by, created_at
-            ) VALUES (UUID(), ?, ?, 'sale', ?, ?, ?, ?, ?, NOW())`,
-            [
-              line.product.id,
-              line.product.name,
-              -line.quantity,
-              line.product.stock,
-              stockAfter,
-              `Sale #${saleId}`,
-              user.id,
-            ],
-          );
+          await changeStock(conn, {
+            product: line.product,
+            branchId: branch.id,
+            type: "sale",
+            change: -line.quantity,
+            note: `Sale #${saleId}`,
+            userId: user.id,
+          });
         }
 
         for (const part of payment.kept) {
           await recordPayment(conn, {
             kind: "sale",
             sourceId: String(saleId),
+            branchId: branch.id,
+            shiftId,
             saleId,
             customerId,
             method: part.method,
             amount: part.amount,
             reference: part.reference,
             userId: user.id,
+            at: soldAt,
           });
+        }
+
+        if (offlineShift?.isClosed) {
+          await refreshClosedShift(conn, offlineShift.id);
         }
 
         const loyaltyEarned = customerId ? loyaltyPointsFor(price.total) : 0;
@@ -349,6 +435,10 @@ export async function POST(request: NextRequest) {
         const cost = roundMoney(
           lines.reduce((sum, line) => sum + line.buyPrice * line.quantity, 0),
         );
+        const shortNames = lines
+          .filter((line) => line.isShort)
+          .map((line) => line.product.name)
+          .join(", ");
         const belowCost = roundMoney(price.total - price.vatAmount) < cost;
 
         await logAudit(
@@ -356,7 +446,7 @@ export async function POST(request: NextRequest) {
             action: "Sale Created",
             tableName: "sales",
             recordId: String(saleId),
-            detail: `Sale #${saleId} created with total ${price.total.toFixed(2)}, discount ${price.discountAmount.toFixed(2)} and ${lines.length} items${belowCost ? " (below cost)" : ""}`,
+            detail: `Sale #${saleId} created with total ${price.total.toFixed(2)}, discount ${price.discountAmount.toFixed(2)} and ${lines.length} items${belowCost ? " (below cost)" : ""}${offline ? ` made offline at ${soldAt.toISOString()} as ${payload.client_ref}` : ""}${shortNames ? `; not enough stock for ${shortNames}` : ""}`,
             userId: user.id,
             userEmail: user.email,
           },
@@ -408,6 +498,9 @@ export async function POST(request: NextRequest) {
 
     return jsonOk(result.data, result.replayed ? 200 : 201);
   } catch (error) {
-    return handleApiError(error);
+    // Two tabs can send the same sale at once. The next try finds the saved one.
+    return handleApiError(
+      isDuplicateEntry(error) ? new ApiError(503, "This sale is being saved already. Try again") : error,
+    );
   }
 }

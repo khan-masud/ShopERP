@@ -24,6 +24,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
 import { openWithReload } from "@/lib/full-reload";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -76,6 +77,7 @@ async function fetchSnapshots(): Promise<SnapshotsResponse> {
 }
 
 export default function BackupPage() {
+  const t = useT();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -144,11 +146,11 @@ export default function BackupPage() {
       return payload.data;
     },
     onSuccess: () => {
-      toast.success("AES-256-GCM encrypted snapshot created");
+      toast.success(t("AES-256-GCM encrypted snapshot created"));
       setSnapshotNameInput("");
       void queryClient.invalidateQueries({ queryKey: ["backup-snapshots"] });
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) => toast.error(t(err.message)),
   });
 
   const deleteSnapshotMutation = useMutation({
@@ -161,11 +163,11 @@ export default function BackupPage() {
       return payload;
     },
     onSuccess: () => {
-      toast.success("Snapshot deleted successfully");
+      toast.success(t("Snapshot deleted successfully"));
       setSnapshotToDelete(null);
       void queryClient.invalidateQueries({ queryKey: ["backup-snapshots"] });
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) => toast.error(t(err.message)),
   });
 
   const restoreMutation = useMutation({
@@ -198,7 +200,7 @@ export default function BackupPage() {
       return payload.data;
     },
     onSuccess: (data) => {
-      toast.success(`Database restored (${data.totalRecordsRestored} records). Sign in again to continue.`);
+      toast.success(t("Database restored ({totalRecordsRestored} records). Sign in again to continue.", { totalRecordsRestored: data.totalRecordsRestored }));
       setRestoreModalOpen(false);
       setRestoreTarget(null);
       setUploadedBackup(null);
@@ -207,7 +209,7 @@ export default function BackupPage() {
       queryClient.clear();
       openWithReload("/login");
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) => toast.error(t(err.message)),
   });
 
   // KPI Calculations
@@ -224,11 +226,11 @@ export default function BackupPage() {
 
     return {
       totalSnapshots: totalCount,
-      lastBackupTime: latest ? formatDateTime(latest.createdAt) : "No Backups Yet",
+      lastBackupTime: latest ? formatDateTime(latest.createdAt) : t("No Backups Yet"),
       totalStorage: formatBytes(totalBytes),
       isProtected: totalCount > 0,
     };
-  }, [snapshots]);
+  }, [snapshots, t]);
 
   // Handle direct 1-click download (AES-256-GCM Encrypted .shoperp archive)
   async function handleDownloadFullBackup() {
@@ -256,9 +258,9 @@ export default function BackupPage() {
       document.body.removeChild(a);
 
       setExportPassword("");
-      toast.success("Encrypted backup downloaded");
+      toast.success(t("Encrypted backup downloaded"));
     } catch (error) {
-      toast.error((error as Error).message);
+      toast.error(t((error as Error).message));
     } finally {
       setIsDownloadingFull(false);
     }
@@ -267,7 +269,7 @@ export default function BackupPage() {
   // Handle file selection / upload
   function handleFileSelected(file: File) {
     if (!file.name.endsWith(".json") && !file.name.endsWith(".shoperp")) {
-      toast.error("Please upload a valid .shoperp or .json backup file");
+      toast.error(t("Please upload a valid .shoperp or .json backup file"));
       return;
     }
 
@@ -306,11 +308,11 @@ export default function BackupPage() {
         setUploadedBackup(uploadData);
         toast.success(
           isEncrypted
-            ? "Loaded AES-256-GCM encrypted backup archive"
-            : `Loaded backup file (${uploadData.tablesCount} tables found)`,
+            ? t("Loaded AES-256-GCM encrypted backup archive")
+            : t("Loaded backup file ({tablesCount} tables found)", { tablesCount: uploadData.tablesCount }),
         );
       } catch (err: unknown) {
-        toast.error((err as Error).message || "Failed to parse backup file");
+        toast.error(t((err as Error).message) || t("Failed to parse backup file"));
       }
     };
     reader.readAsText(file);
@@ -332,32 +334,32 @@ export default function BackupPage() {
       {/* Top KPI Cards Strip */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Server Snapshots"
+          title={t("Server Snapshots")}
           value={String(kpis.totalSnapshots)}
           icon={<Database size={16} />}
           accent="blue"
-          helperText="Ready for instant 1-click restore"
+          helperText={t("Ready for instant 1-click restore")}
         />
         <StatCard
-          title="Last Backup"
+          title={t("Last Backup")}
           value={kpis.lastBackupTime}
           icon={<History size={16} />}
           accent="emerald"
-          helperText="Most recent database snapshot"
+          helperText={t("Most recent database snapshot")}
         />
         <StatCard
-          title="Storage Allocated"
+          title={t("Storage Allocated")}
           value={kpis.totalStorage}
           icon={<HardDrive size={16} />}
           accent="purple"
-          helperText="AES-256 encrypted storage"
+          helperText={t("AES-256 encrypted storage")}
         />
         <StatCard
-          title="System Protection"
-          value={kpis.isProtected ? "Protected" : "Action Needed"}
+          title={t("System Protection")}
+          value={kpis.isProtected ? t("Protected") : t("Action Needed")}
           icon={kpis.isProtected ? <ShieldCheck size={16} /> : <ShieldAlert size={16} />}
           accent={kpis.isProtected ? "emerald" : "orange"}
-          helperText={kpis.isProtected ? "Snapshots ready" : "Create first backup"}
+          helperText={kpis.isProtected ? t("Snapshots ready") : t("Create first backup")}
         />
       </div>
 
@@ -368,10 +370,10 @@ export default function BackupPage() {
           <div className="border-b border-slate-100 pb-2.5">
             <h3 className="text-sm font-semibold tracking-tight text-slate-900 flex items-center gap-2">
               <HardDriveDownload size={15} className="text-slate-600" />
-              Encrypted Backup & Snapshot Engine
+              {t("Encrypted Backup & Snapshot Engine")}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Exports full database (AES-256-GCM)
+              {t("Exports full database (AES-256-GCM)")}
             </p>
           </div>
 
@@ -380,20 +382,20 @@ export default function BackupPage() {
             <div className="rounded-lg border border-slate-200/90 bg-slate-50/60 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <div className="flex items-center gap-1.5">
-                  <p className="text-xs font-semibold text-slate-900">Download Encrypted Backup (.shoperp)</p>
+                  <p className="text-xs font-semibold text-slate-900">{t("Download Encrypted Backup (.shoperp)")}</p>
                   <span className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-800">
                     <Lock size={9} /> AES-256
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Set a password to be able to open the file on another server
+                  {t("Set a password to be able to open the file on another server")}
                 </p>
               </div>
               <input
                 type="password"
                 autoComplete="new-password"
-                aria-label="Backup password (optional)"
-                placeholder="Password (optional)"
+                aria-label={t("Backup password (optional)")}
+                placeholder={t("Password (optional)")}
                 value={exportPassword}
                 onChange={(e) => setExportPassword(e.target.value)}
                 className="h-9 w-full rounded-lg border border-slate-200/90 bg-white px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none sm:w-40"
@@ -406,22 +408,22 @@ export default function BackupPage() {
                 className="bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs shrink-0"
               >
                 <Download size={13} />
-                Download Backup
+                {t("Download Backup")}
               </Button>
             </div>
 
             {/* Create Server Snapshot */}
             <div className="rounded-lg border border-slate-200/90 bg-slate-50/60 p-3 space-y-2">
               <div>
-                <p className="text-xs font-semibold text-slate-900">Create Server Snapshot</p>
+                <p className="text-xs font-semibold text-slate-900">{t("Create Server Snapshot")}</p>
                 <p className="text-[11px] text-slate-500">
-                  Store instant rollback point on the server for 1-click restore
+                  {t("Store instant rollback point on the server for 1-click restore")}
                 </p>
               </div>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Snapshot label (e.g. pre_month_end)"
+                  placeholder={t("Snapshot label (e.g. pre_month_end)")}
                   value={snapshotNameInput}
                   onChange={(e) => setSnapshotNameInput(e.target.value)}
                   className="h-9 flex-1 rounded-lg border border-slate-200/90 bg-white px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
@@ -435,7 +437,7 @@ export default function BackupPage() {
                   className="border-slate-200 bg-white hover:bg-slate-100 text-slate-700 shadow-2xs shrink-0"
                 >
                   <Plus size={13} />
-                  Save Snapshot
+                  {t("Save Snapshot")}
                 </Button>
               </div>
             </div>
@@ -448,10 +450,10 @@ export default function BackupPage() {
           <div className="border-b border-slate-100 pb-2.5">
             <h3 className="text-sm font-semibold tracking-tight text-slate-900 flex items-center gap-2">
               <UploadCloud size={15} className="text-slate-600" />
-              Restore Database from Archive
+              {t("Restore Database from Archive")}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Upload an encrypted `.shoperp` or `.json` backup file to restore database.
+              {t("Upload an encrypted `.shoperp` or `.json` backup file to restore database.")}
             </p>
           </div>
 
@@ -487,8 +489,8 @@ export default function BackupPage() {
               }`}
             >
               <UploadCloud size={28} className="text-slate-400 mb-1.5" />
-              <p className="text-xs font-semibold text-slate-800">Click to upload or drag & drop backup file</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Supports .shoperp (Encrypted) or .json backup files</p>
+              <p className="text-xs font-semibold text-slate-800">{t("Click to upload or drag & drop backup file")}</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">{t("Supports .shoperp (Encrypted) or .json backup files")}</p>
             </div>
           ) : (
             <div className="rounded-lg border border-slate-200/90 bg-slate-50/60 p-3 space-y-3">
@@ -498,17 +500,17 @@ export default function BackupPage() {
                   <div>
                     <p className="text-xs font-semibold text-slate-900 font-mono">{uploadedBackup.filename}</p>
                     <p className="text-[11px] text-slate-500">
-                      Exported: {uploadedBackup.metadata?.createdAt ? formatDateTime(uploadedBackup.metadata.createdAt) : "Valid Backup"}
+                      {t("Exported: {value}", { value: uploadedBackup.metadata?.createdAt ? formatDateTime(uploadedBackup.metadata.createdAt) : t("Valid Backup") })}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
                   {uploadedBackup.isEncrypted && (
                     <Badge variant="emerald" size="sm">
-                      <Lock size={10} className="mr-1" /> Encrypted
+                      <Lock size={10} className="mr-1" /> {t("Encrypted")}
                     </Badge>
                   )}
-                  <Badge variant="blue" size="sm">{uploadedBackup.tablesCount ?? 0} Tables</Badge>
+                  <Badge variant="blue" size="sm">{t("{tablesCount} Tables", { tablesCount: uploadedBackup.tablesCount ?? 0 })}</Badge>
                 </div>
               </div>
 
@@ -519,7 +521,7 @@ export default function BackupPage() {
                   onClick={() => setUploadedBackup(null)}
                   className="text-slate-600 bg-white"
                 >
-                  Clear File
+                  {t("Clear File")}
                 </Button>
                 <Button
                   size="xs"
@@ -527,7 +529,7 @@ export default function BackupPage() {
                   className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
                 >
                   <RotateCcw size={11} />
-                  Restore this Backup
+                  {t("Restore this Backup")}
                 </Button>
               </div>
             </div>
@@ -542,14 +544,14 @@ export default function BackupPage() {
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-                Server Snapshot Registry
+                {t("Server Snapshot Registry")}
               </h3>
               <Badge variant="slate" size="sm">
-                {filteredSnapshots.length} Snapshots
+                {t("{count} Snapshots", { count: filteredSnapshots.length })}
               </Badge>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Encrypted rollback points stored securely in server storage.
+              {t("Encrypted rollback points stored securely in server storage.")}
             </p>
           </div>
 
@@ -558,7 +560,7 @@ export default function BackupPage() {
               <Search size={13} className="absolute left-2.5 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search snapshots..."
+                placeholder={t("Search snapshots...")}
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -574,7 +576,7 @@ export default function BackupPage() {
               className="border-slate-200 bg-white text-xs shadow-2xs h-8"
             >
               <RefreshCw size={12} />
-              Refresh
+              {t("Refresh")}
             </Button>
           </div>
         </div>
@@ -583,31 +585,31 @@ export default function BackupPage() {
           <table className="min-w-full text-xs">
             <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
-                <th className="p-3 text-left">Snapshot Details</th>
-                <th className="p-3 text-left">Timestamp</th>
-                <th className="p-3 text-left">Security & Integrity</th>
-                <th className="p-3 text-left">Size</th>
-                <th className="p-3 text-left">Created By</th>
-                <th className="p-3 text-right">Actions</th>
+                <th className="p-3 text-left">{t("Snapshot Details")}</th>
+                <th className="p-3 text-left">{t("Timestamp")}</th>
+                <th className="p-3 text-left">{t("Security & Integrity")}</th>
+                <th className="p-3 text-left">{t("Size")}</th>
+                <th className="p-3 text-left">{t("Created By")}</th>
+                <th className="p-3 text-right">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    Loading snapshots...
+                    {t("Loading snapshots...")}
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-rose-500">
-                    Failed to load server snapshots.
+                    {t("Failed to load server snapshots.")}
                   </td>
                 </tr>
               ) : filteredSnapshots.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-8 text-center text-slate-400">
-                    No server snapshots found.
+                    {t("No server snapshots found.")}
                   </td>
                 </tr>
               ) : (
@@ -638,7 +640,7 @@ export default function BackupPage() {
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-200/70 px-2 py-0.5 rounded-full">
-                            Not encrypted
+                            {t("Not encrypted")}
                           </span>
                         )}
                       </div>
@@ -647,7 +649,7 @@ export default function BackupPage() {
                       {s.formattedSize}
                     </td>
                     <td className="p-3 text-slate-600 whitespace-nowrap">
-                      {s.createdBy || "System"}
+                      {s.createdBy || t("System")}
                     </td>
                     <td className="p-3 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
@@ -655,7 +657,7 @@ export default function BackupPage() {
                           href={`/api/backup/snapshots/${encodeURIComponent(s.filename)}`}
                           download={s.filename}
                           className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900 shadow-2xs transition-colors"
-                          title="Download Encrypted Snapshot File"
+                          title={t("Download Encrypted Snapshot File")}
                         >
                           <Download size={13} />
                         </a>
@@ -666,13 +668,13 @@ export default function BackupPage() {
                           className="border-slate-200 bg-white hover:bg-slate-50 text-slate-800 shadow-2xs text-[11px]"
                         >
                           <RotateCcw size={11} />
-                          Restore
+                          {t("Restore")}
                         </Button>
                         <button
                           type="button"
                           onClick={() => setSnapshotToDelete(s)}
                           className="inline-flex items-center justify-center rounded-lg border border-transparent p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"
-                          title="Delete Snapshot"
+                          title={t("Delete Snapshot")}
                         >
                           <Trash2 size={13} />
                         </button>
@@ -688,8 +690,7 @@ export default function BackupPage() {
         {/* Pagination Footer */}
         <div className="flex flex-col sm:flex-row items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500 gap-2">
           <span>
-            Showing {totalSnapshots === 0 ? 0 : (currentPage - 1) * pageSize + 1} -{" "}
-            {Math.min(currentPage * pageSize, totalSnapshots)} of {totalSnapshots} snapshots
+            {t("Showing {first} to {last} of {count} snapshots", { first: totalSnapshots === 0 ? 0 : (currentPage - 1) * pageSize + 1, last: Math.min(currentPage * pageSize, totalSnapshots), count: totalSnapshots })}
           </span>
           <div className="flex items-center gap-2">
             <select
@@ -700,15 +701,15 @@ export default function BackupPage() {
               }}
               className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value={5}>5 / page</option>
-              <option value={10}>10 / page</option>
-              <option value={20}>20 / page</option>
-              <option value={50}>50 / page</option>
+              <option value={5}>{t("5 / page")}</option>
+              <option value={10}>{t("10 / page")}</option>
+              <option value={20}>{t("20 / page")}</option>
+              <option value={50}>{t("50 / page")}</option>
             </select>
             <div className="flex items-center gap-1">
               <Button
                 size="xs"
-                aria-label="Previous page"
+                aria-label={t("Previous page")}
                 variant="secondary"
                 onClick={() => setPage((p) => Math.max(p - 1, 1))}
                 disabled={currentPage <= 1}
@@ -720,7 +721,7 @@ export default function BackupPage() {
               </span>
               <Button
                 size="xs"
-                aria-label="Next page"
+                aria-label={t("Next page")}
                 variant="secondary"
                 onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
                 disabled={currentPage >= totalPages}
@@ -742,7 +743,7 @@ export default function BackupPage() {
               setRestoreTarget(null);
             }
           }}
-          title="Authorize Database Rollback"
+          title={t("Authorize Database Rollback")}
           maxWidth="md"
         >
           <div className="p-5 space-y-4">
@@ -753,10 +754,10 @@ export default function BackupPage() {
               </div>
               <div className="space-y-1 text-xs">
                 <p className="font-semibold text-rose-900">
-                  Critical: Irreversible Database Overwrite
+                  {t("Critical: Irreversible Database Overwrite")}
                 </p>
                 <p className="text-slate-600 leading-relaxed">
-                  Executing this operation replaces all current data with the data from the selected backup. Sales made after that backup are removed, and everyone is signed out.
+                  {t("Executing this operation replaces all current data with the data from the selected backup. Sales made after that backup are removed, and everyone is signed out.")}
                 </p>
               </div>
             </div>
@@ -764,7 +765,7 @@ export default function BackupPage() {
             {/* Target Details Card */}
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2.5 text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-slate-200/60">
-                <span className="text-slate-500 font-medium">Archive Source</span>
+                <span className="text-slate-500 font-medium">{t("Archive Source")}</span>
                 <span className="font-mono text-[11px] font-semibold text-slate-800 bg-white border border-slate-200 px-2 py-0.5 rounded max-w-[240px] truncate">
                   {restoreTarget.type === "snapshot"
                     ? restoreTarget.snapshot.filename
@@ -773,18 +774,18 @@ export default function BackupPage() {
               </div>
 
               <div className="flex items-center justify-between pb-2 border-b border-slate-200/60">
-                <span className="text-slate-500 font-medium">Encryption & Integrity</span>
+                <span className="text-slate-500 font-medium">{t("Encryption & Integrity")}</span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full">
                   <Lock size={11} className="text-emerald-600" />
-                  AES-256-GCM Authenticated
+                  {t("AES-256-GCM Authenticated")}
                 </span>
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-medium">Safety Mechanism</span>
+                <span className="text-slate-500 font-medium">{t("Safety Mechanism")}</span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full">
                   <ShieldCheck size={12} className="text-emerald-600" />
-                  Auto-Snapshot Before Restore
+                  {t("Auto-Snapshot Before Restore")}
                 </span>
               </div>
             </div>
@@ -795,12 +796,12 @@ export default function BackupPage() {
               <div className="space-y-1.5">
                 <label htmlFor="backup-decryption-password" className="block text-xs font-medium text-slate-700 flex items-center gap-1">
                   <KeyRound size={13} className="text-slate-500" />
-                  Decryption Password:
+                  {t("Decryption Password:")}
                 </label>
                 <input
                   id="backup-decryption-password"
                   type="password"
-                  placeholder="Enter backup password"
+                  placeholder={t("Enter backup password")}
                   value={decryptPassword}
                   onChange={(e) => setDecryptPassword(e.target.value)}
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
@@ -811,7 +812,7 @@ export default function BackupPage() {
             {/* Authorization Verification Input */}
             <div className="space-y-2 pt-1">
               <label className="block text-xs font-medium text-slate-700">
-                Type <span className="font-mono font-bold text-rose-600 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded text-[11px]">RESTORE</span> below to authorize:
+                {t("To go on, write")} <span className="font-mono font-bold text-rose-600 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded text-[11px]">RESTORE</span> {t("below:")}
               </label>
               <div className="relative">
                 <input
@@ -836,7 +837,7 @@ export default function BackupPage() {
                 disabled={restoreMutation.isPending}
                 className="border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
               >
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button
                 size="sm"
@@ -850,7 +851,7 @@ export default function BackupPage() {
                 }`}
               >
                 <RotateCcw size={13} />
-                Authorize & Restore
+                {t("Authorize & Restore")}
               </Button>
             </div>
           </div>
@@ -866,7 +867,7 @@ export default function BackupPage() {
               setSnapshotToDelete(null);
             }
           }}
-          title="Delete Backup Snapshot"
+          title={t("Delete Backup Snapshot")}
           maxWidth="md"
         >
           <div className="p-5 space-y-4">
@@ -876,23 +877,23 @@ export default function BackupPage() {
               </div>
               <div className="space-y-1 text-xs">
                 <p className="font-semibold text-rose-900">
-                  Are you sure you want to permanently delete this snapshot?
+                  {t("Are you sure you want to permanently delete this snapshot?")}
                 </p>
                 <p className="text-slate-600 leading-relaxed">
-                  This action cannot be undone. The snapshot archive will be removed permanently from server storage.
+                  {t("This action cannot be undone. The snapshot archive will be removed permanently from server storage.")}
                 </p>
               </div>
             </div>
 
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-medium">Snapshot File</span>
+                <span className="text-slate-500 font-medium">{t("Snapshot File")}</span>
                 <span className="font-mono text-[11px] font-semibold text-slate-800 bg-white border border-slate-200 px-2 py-0.5 rounded max-w-[240px] truncate">
                   {snapshotToDelete.filename}
                 </span>
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-slate-200/60">
-                <span className="text-slate-500 font-medium">File Size</span>
+                <span className="text-slate-500 font-medium">{t("File Size")}</span>
                 <span className="font-mono text-[11px] font-semibold text-slate-700">
                   {snapshotToDelete.formattedSize}
                 </span>
@@ -907,7 +908,7 @@ export default function BackupPage() {
                 disabled={deleteSnapshotMutation.isPending}
                 className="border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
               >
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button
                 size="sm"
@@ -917,7 +918,7 @@ export default function BackupPage() {
                 className="bg-rose-600 hover:bg-rose-700 text-white font-semibold shadow-xs"
               >
                 <Trash2 size={13} />
-                Delete Snapshot
+                {t("Delete Snapshot")}
               </Button>
             </div>
           </div>

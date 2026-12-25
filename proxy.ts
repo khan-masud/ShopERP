@@ -20,6 +20,7 @@ function contentSecurityPolicy(nonce: string) {
     "style-src 'self' 'unsafe-inline'",
     // The shop's logo may be on another https site.
     "img-src 'self' data: blob: https:",
+    "worker-src 'self'",
     "font-src 'self' data:",
     `connect-src 'self'${isProduction ? "" : " ws: wss:"}`,
     "object-src 'none'",
@@ -93,5 +94,5 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Restoring a backup checks its own request, because its body can be very large.
-  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|uploads/|api/backup/restore).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|uploads/|icons/|sw\\.js$|api/backup/restore).*)"],
 };

@@ -1,17 +1,9 @@
 import { z } from "zod";
+import { EXPENSE_CATEGORIES } from "@/lib/expense-categories";
 import { isValidDateKey } from "@/lib/server/business-time";
 import { positiveMoneySchema } from "@/lib/server/payments";
 
-export const EXPENSE_CATEGORIES = [
-  "Rent",
-  "Electricity",
-  "Salary",
-  "Purchase",
-  "Transport",
-  "Other",
-] as const;
-
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+export { EXPENSE_CATEGORIES, type ExpenseCategory } from "@/lib/expense-categories";
 
 export const expenseSchema = z.object({
   title: z.string().trim().min(2).max(191),

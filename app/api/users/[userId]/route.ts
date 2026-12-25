@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { hashPassword } from "@/lib/server/auth";
 import { logAudit } from "@/lib/server/audit";
+import { assertCanPlaceStaff, moveUserToBranch } from "@/lib/server/branches";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
@@ -18,6 +19,8 @@ interface StaffUserRow extends RowDataPacket {
   phone: string | null;
   role: "staff";
   is_active: number;
+  branch_id: string | null;
+  branch_name: string | null;
   last_login_at: Date | null;
   created_at: Date;
   updated_at: Date;
@@ -31,6 +34,7 @@ const updateStaffProfileSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().email().max(191),
   phone: z.string().max(30).optional().nullable(),
+  branch_id: z.string().min(10).max(36).optional(),
   /** Sets a new password and signs the person out everywhere. */
   password: z.string().min(8, "Password must be at least 8 characters").max(100).optional(),
 });
@@ -53,6 +57,8 @@ function serializeUser(row: StaffUserRow) {
     phone: row.phone,
     role: row.role,
     is_active: row.is_active === 1,
+    branch_id: row.branch_id,
+    branch_name: row.branch_name,
     last_login_at: row.last_login_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -90,6 +96,8 @@ export async function PATCH(
            u.phone,
            u.role,
            u.is_active,
+           u.branch_id,
+           (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name,
            u.last_login_at,
            u.created_at,
            u.updated_at
@@ -124,6 +132,8 @@ export async function PATCH(
            u.phone,
            u.role,
            u.is_active,
+           u.branch_id,
+           (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name,
            u.last_login_at,
            u.created_at,
            u.updated_at
@@ -188,6 +198,8 @@ export async function PUT(
            u.phone,
            u.role,
            u.is_active,
+           u.branch_id,
+           (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name,
            u.last_login_at,
            u.created_at,
            u.updated_at
@@ -201,6 +213,11 @@ export async function PUT(
       const row = rows[0];
       if (!row) {
         throw new ApiError(404, "Staff user not found");
+      }
+
+      if (payload.branch_id && payload.branch_id !== row.branch_id) {
+        assertCanPlaceStaff(user);
+        await moveUserToBranch(conn, row.id, payload.branch_id);
       }
 
       await conn.execute(
@@ -223,6 +240,8 @@ export async function PUT(
            u.phone,
            u.role,
            u.is_active,
+           u.branch_id,
+           (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name,
            u.last_login_at,
            u.created_at,
            u.updated_at
@@ -278,6 +297,8 @@ export async function DELETE(
            u.phone,
            u.role,
            u.is_active,
+           u.branch_id,
+           (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name,
            u.last_login_at,
            u.created_at,
            u.updated_at

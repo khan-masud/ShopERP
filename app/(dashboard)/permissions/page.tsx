@@ -4,21 +4,10 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save } from "lucide-react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-
-type ModuleKey =
-  | "dashboard"
-  | "products"
-  | "customers"
-  | "sales"
-  | "reports"
-  | "analytics"
-  | "expenses"
-  | "audit"
-  | "stock"
-  | "users"
-  | "permissions";
+import type { ModuleKey } from "@/lib/server/constants";
 
 type PermissionItem = {
   module_key: ModuleKey;
@@ -43,6 +32,7 @@ type PermissionsResponse = {
   modules: ModuleKey[];
   action_support: ActionSupportMap;
   permissions: PermissionItem[];
+  default_permissions: PermissionItem[];
 };
 
 type ApiSuccess<T> = {
@@ -65,36 +55,11 @@ const moduleLabelMap: Record<ModuleKey, string> = {
   expenses: "Expense Ledger",
   audit: "Security Audit Logs",
   stock: "Inventory & Stock",
+  suppliers: "Suppliers & Purchases",
+  shifts: "Shifts & Cash",
   users: "Staff User Management",
   permissions: "Permission Matrix",
-};
-
-const defaultActionSupport: ActionSupportMap = {
-  dashboard: { can_view: true, can_add: false, can_edit: false, can_delete: false },
-  products: { can_view: true, can_add: true, can_edit: true, can_delete: true },
-  customers: { can_view: true, can_add: true, can_edit: true, can_delete: false },
-  sales: { can_view: true, can_add: true, can_edit: true, can_delete: false },
-  reports: { can_view: true, can_add: false, can_edit: false, can_delete: false },
-  analytics: { can_view: true, can_add: false, can_edit: false, can_delete: false },
-  expenses: { can_view: true, can_add: true, can_edit: true, can_delete: true },
-  audit: { can_view: true, can_add: false, can_edit: false, can_delete: false },
-  stock: { can_view: true, can_add: false, can_edit: true, can_delete: false },
-  users: { can_view: true, can_add: true, can_edit: true, can_delete: true },
-  permissions: { can_view: false, can_add: false, can_edit: false, can_delete: false },
-};
-
-const defaultStaffPermissions: Record<ModuleKey, PermissionItem> = {
-  dashboard: { module_key: "dashboard", can_view: true, can_add: false, can_edit: false, can_delete: false },
-  products: { module_key: "products", can_view: true, can_add: true, can_edit: true, can_delete: false },
-  customers: { module_key: "customers", can_view: true, can_add: true, can_edit: true, can_delete: false },
-  sales: { module_key: "sales", can_view: true, can_add: true, can_edit: true, can_delete: false },
-  reports: { module_key: "reports", can_view: false, can_add: false, can_edit: false, can_delete: false },
-  analytics: { module_key: "analytics", can_view: false, can_add: false, can_edit: false, can_delete: false },
-  expenses: { module_key: "expenses", can_view: false, can_add: false, can_edit: false, can_delete: false },
-  audit: { module_key: "audit", can_view: false, can_add: false, can_edit: false, can_delete: false },
-  stock: { module_key: "stock", can_view: true, can_add: false, can_edit: true, can_delete: false },
-  users: { module_key: "users", can_view: false, can_add: false, can_edit: false, can_delete: false },
-  permissions: { module_key: "permissions", can_view: false, can_add: false, can_edit: false, can_delete: false },
+  backup: "Backup & Restore",
 };
 
 async function fetchPermissions() {
@@ -104,33 +69,15 @@ async function fetchPermissions() {
   return payload.data;
 }
 
-function sortPermissions(permissions: PermissionItem[]) {
-  const sortOrder: ModuleKey[] = [
-    "dashboard",
-    "products",
-    "customers",
-    "sales",
-    "reports",
-    "analytics",
-    "expenses",
-    "audit",
-    "stock",
-    "users",
-    "permissions",
-  ];
-  const orderMap = new Map(sortOrder.map((key, index) => [key, index]));
-  return [...permissions].sort((a, b) => (orderMap.get(a.module_key) ?? 999) - (orderMap.get(b.module_key) ?? 999));
-}
-
 export default function PermissionsPage() {
+  const t = useT();
   const queryClient = useQueryClient();
   const { data, isLoading, isError } = useQuery({
     queryKey: ["permissions-matrix"],
     queryFn: fetchPermissions,
   });
 
-  const originalPermissions = useMemo(() => sortPermissions(data?.permissions ?? []), [data]);
-  const actionSupport = data?.action_support ?? defaultActionSupport;
+  const originalPermissions = useMemo(() => data?.permissions ?? [], [data]);
 
   const [draftPermissions, setDraftPermissions] = useState<PermissionItem[] | null>(null);
   const permissions = draftPermissions ?? originalPermissions;
@@ -140,7 +87,7 @@ export default function PermissionsPage() {
   }, [permissions, originalPermissions]);
 
   function isActionSupported(moduleKey: ModuleKey, field: ActionField) {
-    return actionSupport[moduleKey]?.[field] ?? false;
+    return data?.action_support[moduleKey]?.[field] ?? false;
   }
 
   function setField(moduleKey: ModuleKey, field: ActionField, value: boolean) {
@@ -176,13 +123,7 @@ export default function PermissionsPage() {
   }
 
   function resetToDefault() {
-    setDraftPermissions(
-      sortPermissions(
-        originalPermissions.map((item) => ({
-          ...defaultStaffPermissions[item.module_key],
-        })),
-      ),
-    );
+    setDraftPermissions(data?.default_permissions ?? null);
   }
 
   const saveMutation = useMutation({
@@ -196,54 +137,54 @@ export default function PermissionsPage() {
       if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to save permissions");
     },
     onSuccess: async () => {
-      toast.success("Staff permissions saved");
+      toast.success(t("Staff permissions saved"));
       setDraftPermissions(null);
       await queryClient.invalidateQueries({ queryKey: ["permissions-matrix"] });
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   return (
     <div className="space-y-6">
       {isLoading ? (
-        <Card className="p-8 text-center text-xs text-slate-400">Loading access rules...</Card>
+        <Card className="p-8 text-center text-xs text-slate-400">{t("Loading access rules...")}</Card>
       ) : isError ? (
         <Card className="p-8 text-center text-xs text-rose-600">
-          Failed to load permissions. Requires Administrator privileges.
+          {t("Failed to load permissions. Requires Administrator privileges.")}
         </Card>
       ) : (
         <Card className="overflow-hidden">
           {/* Quick Bulk Column Actions & Header Controls */}
           <div className="border-b border-slate-100 p-3 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-semibold text-slate-700 mr-1">Quick Column Grant:</span>
+              <span className="text-xs font-semibold text-slate-700 mr-1">{t("Quick Column Grant:")}</span>
               <button
                 type="button"
                 onClick={() => setColumn("can_view", true)}
                 className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                + Grant All View
+                {t("+ Grant All View")}
               </button>
               <button
                 type="button"
                 onClick={() => setColumn("can_add", true)}
                 className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                + Grant All Add
+                {t("+ Grant All Add")}
               </button>
               <button
                 type="button"
                 onClick={() => setColumn("can_edit", true)}
                 className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                + Grant All Edit
+                {t("+ Grant All Edit")}
               </button>
               <button
                 type="button"
                 onClick={() => setColumn("can_delete", true)}
                 className="rounded-md bg-white border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
               >
-                + Grant All Delete
+                {t("+ Grant All Delete")}
               </button>
             </div>
 
@@ -255,7 +196,7 @@ export default function PermissionsPage() {
                 disabled={saveMutation.isPending}
                 className="border-slate-200 bg-white shadow-2xs text-xs font-medium"
               >
-                Load Safe Defaults
+                {t("Load Safe Defaults")}
               </Button>
               <Button
                 onClick={() => saveMutation.mutate()}
@@ -265,7 +206,7 @@ export default function PermissionsPage() {
                 className="bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
               >
                 <Save size={13} />
-                Save Changes
+                {t("Save Changes")}
               </Button>
             </div>
           </div>
@@ -275,18 +216,18 @@ export default function PermissionsPage() {
             <table className="min-w-full text-xs">
               <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                 <tr>
-                  <th className="p-3.5 text-left">Module / Feature Scope</th>
-                  <th className="p-3.5 text-center">View / Read</th>
-                  <th className="p-3.5 text-center">Create / Add</th>
-                  <th className="p-3.5 text-center">Update / Edit</th>
-                  <th className="p-3.5 text-center">Delete / Revoke</th>
+                  <th className="p-3.5 text-left">{t("Module / Feature Scope")}</th>
+                  <th className="p-3.5 text-center">{t("View / Read")}</th>
+                  <th className="p-3.5 text-center">{t("Create / Add")}</th>
+                  <th className="p-3.5 text-center">{t("Update / Edit")}</th>
+                  <th className="p-3.5 text-center">{t("Delete / Revoke")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {permissions.map((item) => (
+                {permissions.filter((item) => isActionSupported(item.module_key, "can_view")).map((item) => (
                   <tr key={item.module_key} className="hover:bg-slate-50/50 transition-colors">
                     <td className="p-3.5 font-semibold text-slate-900">
-                      {moduleLabelMap[item.module_key] ?? item.module_key}
+                      {t(moduleLabelMap[item.module_key])}
                     </td>
 
                     <td className="p-3.5 text-center">

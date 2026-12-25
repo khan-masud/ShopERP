@@ -42,6 +42,25 @@ async function runWithCapacityRetry<T>(operation: () => Promise<T>) {
   throw new Error("Unreachable retry state");
 }
 
+/**
+ * MySQL sends decimals as text. Money stays that way, but a quantity is a plain number
+ * everywhere in the app, so every column with one of these names becomes a number.
+ */
+const QUANTITY_COLUMNS = new Set([
+  "stock",
+  "total_stock",
+  "min_stock",
+  "low_stock_threshold",
+  "quantity",
+  "original_quantity",
+  "received_quantity",
+  "returned_quantity",
+  "total_quantity",
+  "quantity_change",
+  "quantity_before",
+  "quantity_after",
+]);
+
 function createPool() {
   const pool = mysql.createPool({
     ...buildDbConfig(appEnv),
@@ -53,6 +72,14 @@ function createPool() {
     connectTimeout: appEnv.DB_CONNECT_TIMEOUT_MS,
     enableKeepAlive: true,
     keepAliveInitialDelay: 0,
+    typeCast(field, next) {
+      if (field.type !== "NEWDECIMAL" || !QUANTITY_COLUMNS.has(field.name)) {
+        return next();
+      }
+
+      const text = field.string();
+      return text === null ? null : Number(text);
+    },
   });
 
   // Every connection stores and reads instants in UTC, whatever the server's own

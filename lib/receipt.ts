@@ -1,15 +1,21 @@
 import { escapeHtml } from "@/lib/html";
+import type { Translate } from "@/lib/i18n/translate";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import type { VatMode } from "@/lib/pricing";
+import { formatQuantity } from "@/lib/quantity";
 import { formatDateTime, formatTaka, getRuntimeSiteSettings } from "@/lib/utils";
 
 export type ReceiptData = {
-  saleId: number;
+  /** Null while the sale is only on this device. */
+  saleId: number | null;
+  /** The number on the slip of a sale that was made without a connection. */
+  clientRef?: string | null;
+  branchName?: string | null;
   date: string;
   customerName: string | null;
   customerPhone: string | null;
   cashier?: string | null;
-  items: Array<{ name: string; quantity: number; price: number; total: number }>;
+  items: Array<{ name: string; unit?: string; quantity: number; price: number; total: number }>;
   subtotal: number;
   discount: number;
   vatPercent: number;
@@ -25,59 +31,62 @@ export type ReceiptData = {
 };
 
 /** The totals in the order they are added up, for the screen and for paper. */
-export function receiptTotals(receipt: ReceiptData) {
+export function receiptTotals(receipt: ReceiptData, t: Translate) {
   const rows: Array<{ label: string; value: string; kind?: "total" | "due" | "change" }> = [
-    { label: "Subtotal", value: formatTaka(receipt.subtotal) },
+    { label: t("Subtotal"), value: formatTaka(receipt.subtotal) },
   ];
 
   if (receipt.discount > 0) {
-    rows.push({ label: "Discount", value: `-${formatTaka(receipt.discount)}` });
+    rows.push({ label: t("Discount"), value: `-${formatTaka(receipt.discount)}` });
   }
   if (receipt.vat > 0 && receipt.vatMode === "exclusive") {
-    rows.push({ label: `VAT ${receipt.vatPercent}%`, value: formatTaka(receipt.vat) });
+    rows.push({ label: t("VAT {percent}%", { percent: receipt.vatPercent }), value: formatTaka(receipt.vat) });
   }
   if (receipt.rounding !== 0) {
-    rows.push({ label: "Rounding", value: formatTaka(receipt.rounding) });
+    rows.push({ label: t("Rounding"), value: formatTaka(receipt.rounding) });
   }
-  rows.push({ label: "Grand Total", value: formatTaka(receipt.total), kind: "total" });
+  rows.push({ label: t("Grand Total"), value: formatTaka(receipt.total), kind: "total" });
   if (receipt.vat > 0 && receipt.vatMode === "inclusive") {
-    rows.push({ label: `Includes VAT ${receipt.vatPercent}%`, value: formatTaka(receipt.vat) });
+    rows.push({ label: t("Includes VAT {percent}%", { percent: receipt.vatPercent }), value: formatTaka(receipt.vat) });
   }
   if (receipt.refunded) {
-    rows.push({ label: "Already Refunded", value: formatTaka(receipt.refunded) });
+    rows.push({ label: t("Already Refunded"), value: formatTaka(receipt.refunded) });
   }
   for (const payment of receipt.payments) {
-    rows.push({ label: `Paid (${paymentMethodLabel(payment.method)})`, value: formatTaka(payment.amount) });
+    rows.push({ label: t("Paid ({method})", { method: t(paymentMethodLabel(payment.method)) }), value: formatTaka(payment.amount) });
   }
   if (receipt.payments.length !== 1) {
-    rows.push({ label: "Paid", value: formatTaka(receipt.paid) });
+    rows.push({ label: t("Paid"), value: formatTaka(receipt.paid) });
   }
   if (receipt.due > 0) {
-    rows.push({ label: "Due", value: formatTaka(receipt.due), kind: "due" });
+    rows.push({ label: t("Due"), value: formatTaka(receipt.due), kind: "due" });
   }
   if (receipt.change > 0) {
-    rows.push({ label: "Change", value: formatTaka(receipt.change), kind: "change" });
+    rows.push({ label: t("Change"), value: formatTaka(receipt.change), kind: "change" });
   }
 
   return rows;
 }
 
-export function buildReceiptHtml(receipt: ReceiptData) {
+export const receiptNumber = (receipt: ReceiptData) =>
+  receipt.saleId === null ? (receipt.clientRef ?? "") : `#${receipt.saleId}`;
+
+export function buildReceiptHtml(receipt: ReceiptData, t: Translate) {
   const shop = getRuntimeSiteSettings();
   const line = (text: string | null) => (text ? `<p>${escapeHtml(text)}</p>` : "");
   const meta = [
-    ["Invoice", `#${receipt.saleId}`],
-    ["Date", formatDateTime(receipt.date)],
-    ["Customer", receipt.customerName || "Walk-in Customer"],
-    ...(receipt.customerPhone ? [["Phone", receipt.customerPhone]] : []),
-    ...(receipt.cashier ? [["Served by", receipt.cashier]] : []),
+    [t("Invoice"), receiptNumber(receipt)],
+    [t("Date"), formatDateTime(receipt.date)],
+    [t("Customer"), receipt.customerName || t("Walk-in Customer")],
+    ...(receipt.customerPhone ? [[t("Phone"), receipt.customerPhone]] : []),
+    ...(receipt.cashier ? [[t("Served by"), receipt.cashier]] : []),
   ];
 
   return `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>${escapeHtml(shop.site_name)} Sale #${receipt.saleId}</title>
+    <title>${escapeHtml(shop.site_name)} ${escapeHtml(t("Sale"))} ${escapeHtml(receiptNumber(receipt))}</title>
     <style>
       @page { margin: 4mm; }
       body { font-family: "Noto Sans Bengali", "Nirmala UI", "Segoe UI", Roboto, sans-serif; color: #000; max-width: 380px; margin: 0 auto; font-size: 12px; }
@@ -99,28 +108,29 @@ export function buildReceiptHtml(receipt: ReceiptData) {
     <header>
       ${shop.logo_url ? `<img src="${escapeHtml(new URL(shop.logo_url, window.location.origin).href)}" alt="" />` : ""}
       <h1>${escapeHtml(shop.site_name)}</h1>
+      ${line(receipt.branchName ?? null)}
       ${line(shop.address)}
       ${line(shop.phone_number)}
     </header>
     ${meta.map(([label, value]) => `<div class="row"><span>${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></div>`).join("")}
     <table>
-      <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Total</th></tr></thead>
+      <thead><tr>${["Item", "Qty", "Rate", "Total"].map((name) => `<th>${escapeHtml(t(name))}</th>`).join("")}</tr></thead>
       <tbody>
         ${receipt.items
           .map(
             (item) =>
-              `<tr><td>${escapeHtml(item.name)}</td><td>${item.quantity}</td><td>${escapeHtml(formatTaka(item.price))}</td><td>${escapeHtml(formatTaka(item.total))}</td></tr>`,
+              `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(formatQuantity(item.quantity, item.unit))}</td><td>${escapeHtml(formatTaka(item.price))}</td><td>${escapeHtml(formatTaka(item.total))}</td></tr>`,
           )
           .join("")}
       </tbody>
     </table>
-    ${receiptTotals(receipt)
+    ${receiptTotals(receipt, t)
       .map(
         (row) =>
           `<div class="row ${row.kind ?? ""}"><span>${escapeHtml(row.label)}</span><span>${escapeHtml(row.value)}</span></div>`,
       )
       .join("")}
-    <footer>${escapeHtml(shop.receipt_footer || "Thank you for your business.")}</footer>
+    <footer>${escapeHtml(shop.receipt_footer || t("Thank you for your business."))}</footer>
   </body>
 </html>`;
 }

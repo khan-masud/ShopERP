@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/components/providers/LanguageProvider";
 import { useId, useRef, type ReactNode } from "react";
 import { clsx } from "clsx";
 import { X } from "lucide-react";
@@ -32,6 +33,7 @@ export function SlideOver({
   className,
 }: SlideOverProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const t = useT();
   const titleId = useId();
   useDialog(dialogRef, isOpen, onClose);
 
@@ -71,7 +73,7 @@ export function SlideOver({
               type="button"
               onClick={onClose}
               className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
-              aria-label="Close drawer"
+              aria-label={t("Close")}
             >
               <X size={18} />
             </button>

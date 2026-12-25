@@ -1,7 +1,7 @@
-import type { Metadata } from "next";
+import { titled } from "@/lib/server/language";
 import { guardModulePage } from "@/lib/server/page-guards";
 
-export const metadata: Metadata = { title: "Point of Sale" };
+export const generateMetadata = titled("Point of Sale");
 
 export default async function POSLayout({
   children,

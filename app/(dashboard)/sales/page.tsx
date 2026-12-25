@@ -14,6 +14,9 @@ import {
   User,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { useT } from "@/components/providers/LanguageProvider";
+import { BranchFilter } from "@/components/common/BranchFilter";
+import { useSession } from "@/components/providers/SessionProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -25,6 +28,9 @@ import { roundMoney } from "@/lib/money";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/payment-methods";
 import type { VatMode } from "@/lib/pricing";
 import { buildReceiptHtml } from "@/lib/receipt";
+import type { Translate } from "@/lib/i18n/translate";
+import { formatQuantity, parseQuantity } from "@/lib/quantity";
+import { useBranches } from "@/lib/use-branches";
 import { formatDateTime, formatTaka } from "@/lib/utils";
 
 type SalesSummary = {
@@ -36,6 +42,9 @@ type SalesSummary = {
 
 type SaleListItem = {
   id: number;
+  branch_name: string;
+  client_ref: string | null;
+  is_offline: number;
   customer_name: string | null;
   customer_phone: string | null;
   subtotal: string;
@@ -52,10 +61,16 @@ type SaleListItem = {
   refunded_quantity: string;
 };
 
+const PAYMENT_KINDS = { sale: "At sale", due: "Due payment", refund: "Refund" };
+
 type RefundFilter = "all" | "refundable" | "refunded";
 
 type SaleDetailItem = {
   id: number;
+  branch_id: string;
+  branch_name: string;
+  client_ref: string | null;
+  is_offline: number;
   customer_id: string | null;
   customer_name: string | null;
   customer_phone: string | null;
@@ -83,6 +98,8 @@ type SaleItem = {
   id: string;
   product_id: string;
   product_name: string;
+  unit: string;
+  allow_fraction: number;
   quantity: number;
   sell_price: string;
   total: string;
@@ -168,17 +185,17 @@ function parseNumber(value: string | number | null | undefined) {
   return Number.isFinite(numeric) ? numeric : 0;
 }
 
-function resolveRefundBadge(sale: SaleListItem) {
+function resolveRefundBadge(sale: SaleListItem, t: Translate) {
   // total_quantity is what the customer still has.
   const refundedQty = parseNumber(sale.refunded_quantity);
   const remainingQty = parseNumber(sale.total_quantity);
 
   if (refundedQty > 0 && remainingQty <= 0) {
-    return <Badge variant="danger" size="sm" dot>Refunded</Badge>;
+    return <Badge variant="danger" size="sm" dot>{t("Refunded")}</Badge>;
   }
 
   if (refundedQty > 0 && remainingQty > 0) {
-    return <Badge variant="warning" size="sm" dot>Partial Return</Badge>;
+    return <Badge variant="warning" size="sm" dot>{t("Partial Return")}</Badge>;
   }
 
   return null;
@@ -190,6 +207,7 @@ async function fetchSalesList(filters: {
   toDate: string;
   dueOnly: boolean;
   refundFilter: RefundFilter;
+  branchId: string;
   page: number;
   pageSize: number;
 }) {
@@ -199,6 +217,7 @@ async function fetchSalesList(filters: {
   if (filters.toDate) params.set("to", filters.toDate);
   if (filters.dueOnly) params.set("dueOnly", "1");
   if (filters.refundFilter !== "all") params.set("refundFilter", filters.refundFilter);
+  params.set("branchId", filters.branchId);
   params.set("page", String(filters.page));
   params.set("pageSize", String(filters.pageSize));
 
@@ -217,7 +236,7 @@ async function fetchSaleDetails(saleId: number) {
 }
 
 /** The receipt as the sale stands now, after any returns. */
-function printReceipt({ sale, items, payments, refund_summary: refunds }: SaleDetailResponse) {
+function printReceipt({ sale, items, payments, refund_summary: refunds }: SaleDetailResponse, hasBranches: boolean, t: Translate) {
   const paidByMethod = new Map<string, number>();
   for (const payment of payments) {
     const amount = roundMoney((paidByMethod.get(payment.method) ?? 0) + Number(payment.amount));
@@ -231,8 +250,10 @@ function printReceipt({ sale, items, payments, refund_summary: refunds }: SaleDe
       customerName: sale.customer_name,
       customerPhone: sale.customer_phone,
       cashier: sale.created_by_name,
+      branchName: hasBranches ? sale.branch_name : null,
       items: items.map((item) => ({
         name: item.product_name,
+        unit: item.unit,
         quantity: item.quantity,
         price: Number(item.sell_price),
         total: Number(item.total),
@@ -251,15 +272,16 @@ function printReceipt({ sale, items, payments, refund_summary: refunds }: SaleDe
       due: Number(sale.due),
       change: 0,
       refunded: Number(refunds.amount_refunded),
-    }),
+    }, t),
   );
 
   if (!printed) {
-    toast.error("This browser cannot print the receipt");
+    toast.error(t("This browser cannot print the receipt"));
   }
 }
 
 export default function SalesPage() {
+  const t = useT();
   const queryClient = useQueryClient();
   const initialRouteSaleId = useMemo(() => {
     if (typeof window === "undefined") return null;
@@ -274,6 +296,9 @@ export default function SalesPage() {
   const [toDate, setToDate] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const [refundFilter, setRefundFilter] = useState<RefundFilter>("all");
+  const [branchId, setBranchId] = useState("all");
+  const { user } = useSession();
+  const { branches } = useBranches();
   const [page, setPage] = useState(1);
   const pageSize = 25;
   const [selectedSaleId, setSelectedSaleId] = useState<number | null>(initialRouteSaleId);
@@ -288,7 +313,7 @@ export default function SalesPage() {
   const [refundQuantities, setRefundQuantities] = useState<Record<string, string>>({});
 
   const { data: salesData, isLoading: salesLoading } = useQuery({
-    queryKey: ["sales-history", search, fromDate, toDate, dueOnly, refundFilter, page, pageSize],
+    queryKey: ["sales-history", search, fromDate, toDate, dueOnly, refundFilter, branchId, page, pageSize],
     queryFn: () =>
       fetchSalesList({
         search,
@@ -296,6 +321,7 @@ export default function SalesPage() {
         toDate,
         dueOnly,
         refundFilter,
+        branchId,
         page,
         pageSize,
       }),
@@ -354,10 +380,11 @@ export default function SalesPage() {
 
     for (const item of saleDetail.items) {
       const rawValue = refundQuantities[item.id] ?? "";
-      const parsed = Number(rawValue);
-      if (!Number.isFinite(parsed)) continue;
+      // What is left can always go back, also when it is not a whole number any more.
+      const parsed = Number(rawValue) === item.quantity ? item.quantity : parseQuantity(rawValue, item.allow_fraction === 1);
+      if (parsed === null) continue;
 
-      const safeQuantity = Math.min(Math.max(Math.floor(parsed), 0), item.quantity);
+      const safeQuantity = Math.min(Math.max(parsed, 0), item.quantity);
       if (safeQuantity > 0) {
         selected.push({ sale_item_id: item.id, quantity: safeQuantity });
       }
@@ -394,7 +421,7 @@ export default function SalesPage() {
       }
     },
     onSuccess: async () => {
-      toast.success("Due payment collected successfully");
+      toast.success(t("Due payment collected successfully"));
       dueKeys.clear();
       setDueAmount("");
       setDueNote("");
@@ -405,7 +432,7 @@ export default function SalesPage() {
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
       ]);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   const refundMutation = useMutation({
@@ -433,7 +460,7 @@ export default function SalesPage() {
       }
     },
     onSuccess: async () => {
-      toast.success("Refund processed and inventory stock restored");
+      toast.success(t("Refund processed and inventory stock restored"));
       refundKeys.clear();
       setRefundNote("");
       setRefundQuantities({});
@@ -444,7 +471,7 @@ export default function SalesPage() {
         queryClient.invalidateQueries({ queryKey: ["products"] }),
       ]);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(t(error.message)),
   });
 
   return (
@@ -452,11 +479,11 @@ export default function SalesPage() {
       {/* Top Stat Cards */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="30-Day Transactions"
+          title={t("30-Day Transactions")}
           value={String(stats.total_sells_30d)}
           accent="blue"
           icon={<Receipt size={15} />}
-          hint="Completed checkout orders"
+          hint={t("Completed checkout orders")}
         />
         <button
           type="button"
@@ -467,26 +494,26 @@ export default function SalesPage() {
           className="block w-full cursor-pointer text-left"
         >
           <StatCard
-            title="Pending Due Invoices"
+            title={t("Pending Due Invoices")}
             value={String(stats.pending_dues_count)}
             accent={stats.pending_dues_count > 0 ? "orange" : "slate"}
             icon={<CreditCard size={15} />}
-            hint={dueOnly ? "Filter active (Showing dues)" : "Click to show due invoices"}
+            hint={dueOnly ? t("Filter active (Showing dues)") : t("Click to show due invoices")}
           />
         </button>
         <StatCard
-          title="Total Registered Clients"
+          title={t("Total Registered Clients")}
           value={String(stats.total_customers)}
           accent="slate"
           icon={<User size={15} />}
-          hint={`+${stats.new_customers_30d} new in 30 days`}
+          hint={t("+{newCustomers30d} new in 30 days", { newCustomers30d: stats.new_customers_30d })}
         />
         <StatCard
-          title="Period Revenue"
+          title={t("Period Revenue")}
           value={formatTaka(salesData?.summary?.gross_total ?? 0)}
           accent="green"
           icon={<DollarSign size={15} />}
-          hint="Total sales in current scope"
+          hint={t("Total sales in current scope")}
         />
       </div>
 
@@ -498,7 +525,7 @@ export default function SalesPage() {
             <div className="border-b border-slate-100 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-                  Sales Ledger
+                  {t("Sales Ledger")}
                 </h3>
 
                 {/* Filter Pills */}
@@ -514,7 +541,7 @@ export default function SalesPage() {
                         : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                     }`}
                   >
-                    All Orders
+                    {t("All Orders")}
                   </button>
                   <button
                     onClick={() => {
@@ -528,7 +555,7 @@ export default function SalesPage() {
                     }`}
                   >
                     <RotateCcw size={11} />
-                    Returns / Refunds
+                    {t("Returns / Refunds")}
                   </button>
                   <button
                     onClick={() => {
@@ -541,7 +568,7 @@ export default function SalesPage() {
                         : "bg-blue-50 text-blue-700 hover:bg-blue-100"
                     }`}
                   >
-                    Refundable
+                    {t("Refundable")}
                   </button>
                 </div>
               </div>
@@ -552,7 +579,7 @@ export default function SalesPage() {
                   <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
                   <input
                     type="text"
-                    placeholder="Search by invoice # or phone..."
+                    placeholder={t("Invoice, slip number, name or phone")}
                     value={search}
                     onChange={(e) => {
                       setSearch(e.target.value);
@@ -561,6 +588,14 @@ export default function SalesPage() {
                     className="h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 pl-8 pr-3 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
                   />
                 </div>
+
+                <BranchFilter
+                  value={branchId}
+                  onChange={(value) => {
+                    setBranchId(value);
+                    setPage(1);
+                  }}
+                />
 
                 <div className="flex items-center gap-1">
                   <input
@@ -572,7 +607,7 @@ export default function SalesPage() {
                     }}
                     className="h-9 rounded-lg border border-slate-200/90 bg-slate-50/60 px-2 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
                   />
-                  <span className="text-xs text-slate-400">to</span>
+                  <span className="text-xs text-slate-400">{t("to")}</span>
                   <input
                     type="date"
                     value={toDate}
@@ -590,32 +625,32 @@ export default function SalesPage() {
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                   <tr>
-                    <th className="p-3 text-left">Invoice</th>
-                    <th className="p-3 text-left">Customer</th>
-                    <th className="p-3 text-right">Total</th>
-                    <th className="p-3 text-right">Due</th>
-                    <th className="p-3 text-left">Status</th>
-                    <th className="p-3 text-right">Date</th>
+                    <th className="p-3 text-left">{t("Invoice")}</th>
+                    <th className="p-3 text-left">{t("Customer")}</th>
+                    <th className="p-3 text-right">{t("Total")}</th>
+                    <th className="p-3 text-right">{t("Due")}</th>
+                    <th className="p-3 text-left">{t("Status")}</th>
+                    <th className="p-3 text-right">{t("Date")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {salesLoading ? (
                     <tr>
                       <td colSpan={6} className="p-8 text-center text-slate-400">
-                        Loading sales transactions...
+                        {t("Loading sales transactions...")}
                       </td>
                     </tr>
                   ) : sales.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="p-8 text-center text-slate-400">
-                        No transactions match your search.
+                        {t("No transactions match your search.")}
                       </td>
                     </tr>
                   ) : (
                     sales.map((sale) => {
                       const isSelected = sale.id === activeSaleId;
                       const hasDue = parseNumber(sale.due) > 0;
-                      const refundBadge = resolveRefundBadge(sale);
+                      const refundBadge = resolveRefundBadge(sale, t);
 
                       return (
                         <tr
@@ -638,7 +673,7 @@ export default function SalesPage() {
                           </td>
                           <td className="p-3">
                             <p className="font-medium text-slate-900">
-                              {sale.customer_name || "Walk-in"}
+                              {sale.customer_name || t("Walk-in")}
                             </p>
                             <p className="font-mono text-[10px] text-slate-400">{sale.customer_phone}</p>
                           </td>
@@ -656,11 +691,11 @@ export default function SalesPage() {
                             <div className="flex flex-col gap-1 items-start">
                               {hasDue ? (
                                 <Badge variant="warning" size="sm" dot>
-                                  Due
+                                  {t("Due")}
                                 </Badge>
                               ) : (
                                 <Badge variant="success" size="sm">
-                                  Paid
+                                  {t("Paid")}
                                 </Badge>
                               )}
                               {refundBadge}
@@ -668,6 +703,7 @@ export default function SalesPage() {
                           </td>
                           <td className="p-3 text-right text-slate-400 tabular-nums text-[11px]">
                             {formatDateTime(sale.created_at)}
+                            {branches.length > 1 ? <span className="block">{sale.branch_name}</span> : null}
                           </td>
                         </tr>
                       );
@@ -679,11 +715,11 @@ export default function SalesPage() {
 
             {/* Pagination */}
             <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
-              <span>{pagination.total_count} total sales</span>
+              <span>{t("{totalCount} total sales", { totalCount: pagination.total_count })}</span>
               <div className="flex items-center gap-1">
                 <Button
                   size="xs"
-                  aria-label="Previous page"
+                  aria-label={t("Previous page")}
                   variant="secondary"
                   onClick={() => setPage((p) => Math.max(p - 1, 1))}
                   disabled={page <= 1}
@@ -695,7 +731,7 @@ export default function SalesPage() {
                 </span>
                 <Button
                   size="xs"
-                  aria-label="Next page"
+                  aria-label={t("Next page")}
                   variant="secondary"
                   onClick={() => setPage((p) => Math.min(p + 1, pagination.total_pages))}
                   disabled={page >= pagination.total_pages}
@@ -711,7 +747,7 @@ export default function SalesPage() {
         <section className="space-y-4 xl:col-span-5">
           {!saleDetail ? (
             <Card className="p-12 text-center text-slate-400 text-xs">
-              Select an invoice from the ledger to inspect line items, collect dues, or process refunds.
+              {t("Select an invoice from the ledger to inspect line items, collect dues, or process refunds.")}
             </Card>
           ) : (
             <>
@@ -720,28 +756,35 @@ export default function SalesPage() {
                 <div className="flex items-start justify-between border-b border-slate-100 pb-3">
                   <div>
                     <h3 className="text-base font-bold text-slate-900">
-                      Invoice #{saleDetail.sale.id}
+                      {t("Invoice #{id}", { id: saleDetail.sale.id })}
                     </h3>
                     <p className="text-xs text-slate-500">
-                      {formatDateTime(saleDetail.sale.created_at)} &bull; By{" "}
-                      {saleDetail.sale.created_by_name || "Staff"}
+                      {t("{date} • By {createdByName}", { date: formatDateTime(saleDetail.sale.created_at), createdByName: saleDetail.sale.created_by_name || t("Staff") })}
                     </p>
+                    {branches.length > 1 ? (
+                      <p className="mt-0.5 text-xs text-slate-500">{saleDetail.sale.branch_name}</p>
+                    ) : null}
+                    {saleDetail.sale.is_offline ? (
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {t("Sold without a connection, slip {clientRef}", { clientRef: saleDetail.sale.client_ref })}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    <Button size="xs" variant="secondary" onClick={() => printReceipt(saleDetail)}>
+                    <Button size="xs" variant="secondary" onClick={() => printReceipt(saleDetail, branches.length > 1, t)}>
                       <Printer size={12} />
-                      Print receipt
+                      {t("Print receipt")}
                     </Button>
                     {parseNumber(saleDetail.sale.due) > 0 ? (
                       <Badge variant="warning" dot>
-                        Due {formatTaka(saleDetail.sale.due)}
+                        {t("Due {amount}", { amount: formatTaka(saleDetail.sale.due) })}
                       </Badge>
                     ) : (
-                      <Badge variant="success">Fully Settled</Badge>
+                      <Badge variant="success">{t("Fully Settled")}</Badge>
                     )}
                     {saleDetail.refunds && saleDetail.refunds.length > 0 ? (
                       <Badge variant="danger" size="sm" dot>
-                        {saleDetail.refunds.length} Refund Event{saleDetail.refunds.length > 1 ? "s" : ""}
+                        {t("Refunds: {count}", { count: saleDetail.refunds.length })}
                       </Badge>
                     ) : null}
                   </div>
@@ -749,15 +792,15 @@ export default function SalesPage() {
 
                 <div className="rounded-lg bg-slate-50 p-3 text-xs space-y-1 text-slate-600">
                   <div className="flex justify-between">
-                    <span>Customer:</span>
+                    <span>{t("Customer:")}</span>
                     <span className="font-semibold text-slate-900">
-                      {saleDetail.sale.customer_name || "Walk-in Customer"}
+                      {saleDetail.sale.customer_name || t("Walk-in Customer")}
                       {saleDetail.sale.customer_phone ? ` (${saleDetail.sale.customer_phone})` : ""}
                     </span>
                   </div>
                   {saleDetail.sale.note ? (
                     <div className="flex justify-between">
-                      <span>Note:</span>
+                      <span>{t("Note:")}</span>
                       <span className="text-slate-800">{saleDetail.sale.note}</span>
                     </div>
                   ) : null}
@@ -765,19 +808,19 @@ export default function SalesPage() {
 
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="rounded-lg border border-slate-200 bg-white p-2">
-                    <p className="text-[10px] uppercase font-semibold text-slate-400">Total Net</p>
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">{t("Total Net")}</p>
                     <p className="font-bold text-slate-900 tabular-nums text-xs mt-0.5">
                       {formatTaka(saleDetail.sale.total)}
                     </p>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-white p-2">
-                    <p className="text-[10px] uppercase font-semibold text-slate-400">Paid Amount</p>
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">{t("Paid Amount")}</p>
                     <p className="font-bold text-emerald-600 tabular-nums text-xs mt-0.5">
                       {formatTaka(saleDetail.sale.paid)}
                     </p>
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-white p-2">
-                    <p className="text-[10px] uppercase font-semibold text-slate-400">Due Amount</p>
+                    <p className="text-[10px] uppercase font-semibold text-slate-400">{t("Due Amount")}</p>
                     <p className="font-bold text-rose-600 tabular-nums text-xs mt-0.5">
                       {formatTaka(saleDetail.sale.due)}
                     </p>
@@ -789,13 +832,13 @@ export default function SalesPage() {
               {parseNumber(saleDetail.sale.due) > 0 ? (
                 <Card className="p-4 border-amber-200/80 bg-amber-50/30">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
-                    Collect Due For Invoice #{saleDetail.sale.id}
+                    {t("Collect Due For Invoice #{id}", { id: saleDetail.sale.id })}
                   </h4>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <PaymentMethodSelect value={dueMethod} onChange={setDueMethod} />
                     <input
                       type="number"
-                      aria-label="Payment amount"
+                      aria-label={t("Payment amount")}
                       placeholder="0.00"
                       min="0.01"
                       step="0.01"
@@ -810,15 +853,15 @@ export default function SalesPage() {
                       size="sm"
                       className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs shrink-0"
                     >
-                      Receive Payment
+                      {t("Receive Payment")}
                     </Button>
                   </div>
                   {dueMethod !== "cash" ? (
                     <input
                       type="text"
                       maxLength={100}
-                      aria-label="Transaction number"
-                      placeholder="Transaction number (optional)"
+                      aria-label={t("Transaction number")}
+                      placeholder={t("Transaction number (optional)")}
                       value={dueReference}
                       onChange={(e) => setDueReference(e.target.value)}
                       className="mt-2 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
@@ -831,19 +874,19 @@ export default function SalesPage() {
               <Card className="p-4 space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Purchased Items ({saleDetail.items.length})
+                    {t("Purchased Items ({count})", { count: saleDetail.items.length })}
                   </h4>
-                  <span className="text-[11px] text-slate-400">Specify return qty to process refund</span>
+                  <span className="text-[11px] text-slate-400">{t("Specify return qty to process refund")}</span>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-xs">
                     <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
                       <tr>
-                        <th className="p-2 text-left">Item</th>
-                        <th className="p-2 text-right">Qty</th>
-                        <th className="p-2 text-right">Unit Price</th>
-                        <th className="p-2 text-right">Return Qty</th>
+                        <th className="p-2 text-left">{t("Item")}</th>
+                        <th className="p-2 text-right">{t("Qty")}</th>
+                        <th className="p-2 text-right">{t("Unit Price")}</th>
+                        <th className="p-2 text-right">{t("Return Qty")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -857,27 +900,27 @@ export default function SalesPage() {
                               <p className="font-medium text-slate-900">{item.product_name}</p>
                               {alreadyRefunded > 0 ? (
                                 <p className="text-[10px] text-rose-600 font-medium">
-                                  {alreadyRefunded} units already refunded
+                                  {t("{quantity} already refunded", { quantity: formatQuantity(alreadyRefunded, item.unit) })}
                                 </p>
                               ) : null}
                             </td>
                             <td className="p-2 text-right font-mono tabular-nums text-slate-600">
-                              {item.quantity}
+                              {formatQuantity(item.quantity, item.unit)}
                             </td>
                             <td className="p-2 text-right tabular-nums text-slate-600">
                               {formatTaka(item.sell_price)}
                             </td>
                             <td className="p-2 text-right">
-                              {availableToRefund <= 0 ? (
+                              {saleDetail.sale.branch_id !== user.branch_id ? null : availableToRefund <= 0 ? (
                                 <Badge variant="danger" size="sm">
-                                  Returned
+                                  {t("Returned")}
                                 </Badge>
                               ) : (
                                 <input
                                   type="number"
                                   min="0"
                                   max={availableToRefund}
-                                  step="1"
+                                  step={item.allow_fraction ? 0.001 : 1}
                                   placeholder="0"
                                   value={refundQuantities[item.id] ?? ""}
                                   onChange={(e) => {
@@ -898,28 +941,32 @@ export default function SalesPage() {
                   </table>
                 </div>
 
-                {selectedRefundItems.length > 0 ? (
+                {saleDetail.sale.branch_id !== user.branch_id ? (
+                  <p className="text-xs text-slate-500">
+                    {t("Goods can only come back in {branchName}, where they were sold.", { branchName: saleDetail.sale.branch_name })}
+                  </p>
+                ) : selectedRefundItems.length > 0 ? (
                   <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 space-y-2">
                     <div className="flex items-center justify-between text-xs text-rose-900">
                       <span className="font-semibold">
-                        Refund {selectedRefundItems.reduce((s, i) => s + i.quantity, 0)} units & restore inventory
+                        {t("Refund these goods and put them back in stock")}
                       </span>
                     </div>
 
                     <input
                       type="text"
-                      placeholder="Reason for return / refund note..."
+                      placeholder={t("Reason for return / refund note...")}
                       value={refundNote}
                       onChange={(e) => setRefundNote(e.target.value)}
                       className="h-8 w-full rounded-lg border border-rose-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
                     />
 
                     <div className="flex items-center gap-2 text-xs text-rose-900">
-                      <span>Return money by</span>
+                      <span>{t("Return money by")}</span>
                       <PaymentMethodSelect value={refundMethod} onChange={setRefundMethod} />
                     </div>
                     <p className="text-[11px] text-slate-600">
-                      The refund first lowers any due on this invoice. Only the rest is paid back.
+                      {t("The refund first lowers any due on this invoice. Only the rest is paid back.")}
                     </p>
 
                     <Button
@@ -929,7 +976,7 @@ export default function SalesPage() {
                       size="sm"
                       className="w-full bg-rose-600 hover:bg-rose-700 text-white font-semibold shadow-xs"
                     >
-                      Process Stock Return & Refund
+                      {t("Process Stock Return & Refund")}
                     </Button>
                   </div>
                 ) : null}
@@ -945,15 +992,15 @@ export default function SalesPage() {
                       </div>
                       <div>
                         <h4 className="text-xs font-bold uppercase tracking-wider text-rose-950">
-                          Refund & Return History
+                          {t("Refund & Return History")}
                         </h4>
                         <p className="text-[10px] text-slate-500">
-                          {saleDetail.refunds.length} return event{saleDetail.refunds.length > 1 ? "s" : ""} recorded
+                          {t("Returns: {count}", { count: saleDetail.refunds.length })}
                         </p>
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Total Refunded</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{t("Total Refunded")}</p>
                       <p className="text-xs font-extrabold text-rose-600 tabular-nums">
                         -{formatTaka(saleDetail.refund_summary.amount_refunded || saleDetail.refunds.reduce((s, r) => s + Number(r.refund_amount), 0))}
                       </p>
@@ -970,12 +1017,12 @@ export default function SalesPage() {
                         <div className="flex flex-wrap items-center justify-between gap-1 border-b border-slate-100 pb-2">
                           <div className="flex items-center gap-2 text-slate-600 text-[11px]">
                             <span className="font-mono font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded">
-                              Return #{refund.id ? refund.id.slice(0, 8) : idx + 1}
+                              {t("Return #{value}", { value: refund.id ? refund.id.slice(0, 8) : idx + 1 })}
                             </span>
                             <span>&bull;</span>
                             <span className="text-slate-500">{formatDateTime(refund.created_at)}</span>
                             <span>&bull;</span>
-                            <span className="text-slate-600">By {refund.created_by_name || "Staff"}</span>
+                            <span className="text-slate-600">{t("By {createdByName}", { createdByName: refund.created_by_name || t("Staff") })}</span>
                           </div>
                           <Badge variant="rose" size="sm" className="font-mono font-bold">
                             -{formatTaka(refund.refund_amount)}
@@ -984,9 +1031,9 @@ export default function SalesPage() {
 
                         {/* Refund Reason / Note */}
                         <div className="rounded-lg bg-slate-50 border border-slate-200/70 px-3 py-2 text-xs">
-                          <span className="font-semibold text-slate-700">Reason / Note: </span>
+                          <span className="font-semibold text-slate-700">{t("Reason / Note:")} </span>
                           <span className={refund.refund_note ? "text-slate-900 font-medium" : "italic text-slate-400"}>
-                            {refund.refund_note || "General stock return / No note provided"}
+                            {refund.refund_note || t("General stock return / No note provided")}
                           </span>
                         </div>
 
@@ -994,7 +1041,7 @@ export default function SalesPage() {
                         {refund.items && refund.items.length > 0 ? (
                           <div className="space-y-1.5 pt-1">
                             <p className="text-[10px] uppercase font-bold text-slate-400">
-                              Returned Items & Inventory Restock:
+                              {t("Returned Items & Inventory Restock:")}
                             </p>
                             <div className="divide-y divide-slate-100 rounded-lg border border-slate-200/60 overflow-hidden">
                               {refund.items.map((rItem, rIdx) => (
@@ -1005,7 +1052,7 @@ export default function SalesPage() {
                                   <div className="min-w-0 flex-1 pr-2">
                                     <p className="font-medium text-slate-900 truncate">{rItem.product_name}</p>
                                     <p className="text-[10px] text-rose-600 font-medium">
-                                      Qty Restocked: {rItem.quantity} unit{rItem.quantity > 1 ? "s" : ""}
+                                      {t("Back in stock: {quantity}", { quantity: formatQuantity(rItem.quantity) })}
                                     </p>
                                   </div>
                                   <span className="font-semibold text-slate-900 tabular-nums shrink-0">
@@ -1026,7 +1073,7 @@ export default function SalesPage() {
               {saleDetail.payments.length > 0 ? (
                 <Card className="p-4 space-y-2">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Payment Timeline
+                    {t("Payment Timeline")}
                   </h4>
                   <div className="divide-y divide-slate-100 text-xs">
                     {saleDetail.payments.map((payment, index) => {
@@ -1039,8 +1086,7 @@ export default function SalesPage() {
                               {formatTaka(Math.abs(amount))}
                             </span>
                             <span className="ml-2 text-slate-500">
-                              {{ sale: "At sale", due: "Due payment", refund: "Refund" }[payment.kind]},{" "}
-                              {paymentMethodLabel(payment.method)}
+                              {t(PAYMENT_KINDS[payment.kind])}, {t(paymentMethodLabel(payment.method))}
                               {payment.reference ? ` (${payment.reference})` : ""}
                             </span>
                           </div>

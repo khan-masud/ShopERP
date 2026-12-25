@@ -10,6 +10,7 @@ import {
 } from "@/lib/server/constants";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
+import { STAFF_DEFAULT_PERMISSION_MAP } from "@/lib/server/permissions";
 import { requireUserFromRequest, type SessionUser } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
@@ -40,6 +41,11 @@ const permissionItemSchema = z.object({
 const updatePermissionsSchema = z.object({
   permissions: z.array(permissionItemSchema).min(1).max(MODULE_KEYS.length),
 });
+
+const defaultPermissions: PermissionItem[] = MODULE_KEYS.map((moduleKey) => ({
+  module_key: moduleKey,
+  ...STAFF_DEFAULT_PERMISSION_MAP[moduleKey],
+}));
 
 function assertAdmin(user: SessionUser) {
   if (user.role !== "admin") {
@@ -96,6 +102,7 @@ export async function GET(request: NextRequest) {
       modules: MODULE_KEYS,
       action_support: MODULE_ACTION_SUPPORT as Record<ModuleKey, ModuleActionSupport>,
       permissions,
+      default_permissions: defaultPermissions,
     });
   } catch (error) {
     return handleApiError(error);
@@ -176,6 +183,7 @@ export async function PUT(request: NextRequest) {
       modules: MODULE_KEYS,
       action_support: MODULE_ACTION_SUPPORT as Record<ModuleKey, ModuleActionSupport>,
       permissions,
+      default_permissions: defaultPermissions,
     });
   } catch (error) {
     return handleApiError(error);

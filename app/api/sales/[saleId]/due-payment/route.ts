@@ -17,6 +17,7 @@ import { assertPermission } from "@/lib/server/permissions";
 import { cleanText, parseSaleId, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { shiftForMoney } from "@/lib/server/shifts";
 
 const duePaymentSchema = z.object({
   amount: positiveMoneySchema,
@@ -86,6 +87,8 @@ export async function POST(
           };
         }
       }
+
+      const shiftId = await shiftForMoney(conn, user);
 
       const [saleRows] = await conn.query<SaleDueRow[]>(
         `SELECT
@@ -170,6 +173,8 @@ export async function POST(
       await recordPayment(conn, {
         kind: "due",
         sourceId: paymentId,
+        branchId: user.branch_id,
+        shiftId,
         saleId: sale.id,
         customerId: customer.id,
         method: payload.method,

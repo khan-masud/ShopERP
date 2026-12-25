@@ -10,6 +10,8 @@ const LANDING_PAGES: Array<{ path: string; moduleKey: ModuleKey; action: "can_vi
   { path: "/products", moduleKey: "products", action: "can_view" },
   { path: "/stock", moduleKey: "stock", action: "can_view" },
   { path: "/customers", moduleKey: "customers", action: "can_view" },
+  { path: "/suppliers", moduleKey: "suppliers", action: "can_view" },
+  { path: "/shifts", moduleKey: "shifts", action: "can_view" },
   { path: "/expenses", moduleKey: "expenses", action: "can_view" },
   { path: "/reports", moduleKey: "reports", action: "can_view" },
   { path: "/analytics", moduleKey: "analytics", action: "can_view" },

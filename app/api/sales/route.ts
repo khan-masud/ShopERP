@@ -1,5 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
+import { branchFilter, branchScope } from "@/lib/server/branches";
 import { dbQuery } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
@@ -24,6 +25,9 @@ interface SaleListRow extends RowDataPacket {
   note: string | null;
   created_at: Date;
   created_by_name: string | null;
+  branch_name: string;
+  client_ref: string | null;
+  is_offline: number;
   item_count: number;
   total_quantity: number;
   refund_count: number;
@@ -69,8 +73,15 @@ export async function GET(request: NextRequest) {
     );
     const offset = (page - 1) * pageSize;
 
+    const branchId = branchScope(user, searchParams);
+    const inScope = branchFilter(branchId, "branch_id");
     const conditions: string[] = [];
     const values: QueryParam[] = [];
+
+    if (branchId !== null) {
+      conditions.push("s.branch_id = ?");
+      values.push(branchId);
+    }
 
     if (query) {
       const parsedId = Number(query);
@@ -80,8 +91,8 @@ export async function GET(request: NextRequest) {
         conditions.push("(s.id = ? OR s.customer_phone LIKE ? OR s.customer_name LIKE ?)");
         values.push(parsedId, `%${query}%`, `%${query}%`);
       } else {
-        conditions.push("(s.customer_phone LIKE ? OR s.customer_name LIKE ?)");
-        values.push(`%${query}%`, `%${query}%`);
+        conditions.push("(s.customer_phone LIKE ? OR s.customer_name LIKE ? OR s.client_ref = ?)");
+        values.push(`%${query}%`, `%${query}%`, query);
       }
     }
 
@@ -104,6 +115,7 @@ export async function GET(request: NextRequest) {
 
     const listJoins = `
       LEFT JOIN users u ON u.id = s.created_by
+      LEFT JOIN branches b ON b.id = s.branch_id
       LEFT JOIN (
         SELECT
           sale_id,
@@ -155,6 +167,9 @@ export async function GET(request: NextRequest) {
            s.note,
            s.created_at,
            u.name AS created_by_name,
+           b.name AS branch_name,
+           s.client_ref,
+           s.is_offline,
            COALESCE(si.item_count, 0) AS item_count,
            COALESCE(si.total_quantity, 0) AS total_quantity,
            COALESCE(rs.refund_count, 0) AS refund_count,
@@ -180,10 +195,11 @@ export async function GET(request: NextRequest) {
       ),
       dbQuery<SalesKpiRow[]>(
         `SELECT
-           (SELECT COUNT(*) FROM sales WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)) AS total_sells_30d,
-           (SELECT COUNT(*) FROM sales WHERE due > 0) AS pending_dues_count,
+           (SELECT COUNT(*) FROM sales WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)${inScope.sql}) AS total_sells_30d,
+           (SELECT COUNT(*) FROM sales WHERE due > 0${inScope.sql}) AS pending_dues_count,
            (SELECT COUNT(*) FROM customers WHERE is_active = 1) AS total_customers,
            (SELECT COUNT(*) FROM customers WHERE is_active = 1 AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)) AS new_customers_30d`,
+        [...inScope.values, ...inScope.values],
       ),
     ]);
 

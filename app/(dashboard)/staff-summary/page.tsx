@@ -11,6 +11,7 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
+import { useT } from "@/components/providers/LanguageProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -93,6 +94,7 @@ async function fetchStaffSummary(filters: {
 }
 
 export default function StaffSummaryPage() {
+  const t = useT();
   const [search, setSearch] = useState("");
   const [range, setRange] = useState<RangeFilter>("month");
   const [includeInactive, setIncludeInactive] = useState(true);
@@ -150,7 +152,7 @@ export default function StaffSummaryPage() {
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              {rangeLabelMap[r]}
+              {t(rangeLabelMap[r])}
             </button>
           ))}
         </div>
@@ -159,32 +161,32 @@ export default function StaffSummaryPage() {
       {/* KPI Cards Strip */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          title="Active Cashiers"
+          title={t("Active Cashiers")}
           value={String(summary.total_staff)}
           icon={<Users size={16} />}
           accent="blue"
-          helperText={`In ${rangeLabelMap[range].toLowerCase()}`}
+          helperText={t(rangeLabelMap[range])}
         />
         <StatCard
-          title="Invoices Processed"
+          title={t("Invoices Processed")}
           value={String(summary.sale_count)}
           icon={<ShoppingBag size={16} />}
           accent="orange"
-          helperText="Total completed sales"
+          helperText={t("Total completed sales")}
         />
         <StatCard
-          title="Gross Generated Sales"
+          title={t("Gross Generated Sales")}
           value={formatTaka(summary.total_sales)}
           icon={<TrendingUp size={16} />}
           accent="emerald"
-          helperText="Total revenue volume"
+          helperText={t("Total revenue volume")}
         />
         <StatCard
-          title="Collected Cash/Card"
+          title={t("Collected Cash/Card")}
           value={formatTaka(summary.total_paid)}
           icon={<CreditCard size={16} />}
           accent="purple"
-          helperText={`Due: ${formatTaka(summary.total_due)}`}
+          helperText={t("Due: {amount}", { amount: formatTaka(summary.total_due) })}
         />
       </div>
 
@@ -193,7 +195,7 @@ export default function StaffSummaryPage() {
         <div className="border-b border-slate-100 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-              Cashier Performance Breakdown
+              {t("Cashier Performance Breakdown")}
             </h3>
             <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
               <input
@@ -205,7 +207,7 @@ export default function StaffSummaryPage() {
                 }}
                 className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
               />
-              Show deactivated staff
+              {t("Show deactivated staff")}
             </label>
           </div>
 
@@ -213,7 +215,7 @@ export default function StaffSummaryPage() {
             <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
             <input
               type="text"
-              placeholder="Search staff by name, email or phone..."
+              placeholder={t("Search staff by name, email or phone...")}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -228,32 +230,32 @@ export default function StaffSummaryPage() {
           <table className="min-w-full text-xs">
             <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
-                <th className="p-3 text-left">Staff Member</th>
-                <th className="p-3 text-left">Status</th>
-                <th className="p-3 text-right">Orders Handled</th>
-                <th className="p-3 text-right">Total Revenue</th>
-                <th className="p-3 text-right">Amount Collected</th>
-                <th className="p-3 text-right">Remaining Due</th>
-                <th className="p-3 text-left">Latest Transaction</th>
+                <th className="p-3 text-left">{t("Staff Member")}</th>
+                <th className="p-3 text-left">{t("Status")}</th>
+                <th className="p-3 text-right">{t("Orders Handled")}</th>
+                <th className="p-3 text-right">{t("Total Revenue")}</th>
+                <th className="p-3 text-right">{t("Amount Collected")}</th>
+                <th className="p-3 text-right">{t("Remaining Due")}</th>
+                <th className="p-3 text-left">{t("Latest Transaction")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-slate-400">
-                    Loading performance metrics...
+                    {t("Loading performance metrics...")}
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-rose-600">
-                    Failed to load staff performance summary.
+                    {t("Failed to load staff performance summary.")}
                   </td>
                 </tr>
               ) : staffs.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-slate-400">
-                    No sales recorded for this staff member in the selected time range.
+                    {t("No sales recorded for this staff member in the selected time range.")}
                   </td>
                 </tr>
               ) : (
@@ -266,11 +268,11 @@ export default function StaffSummaryPage() {
                     <td className="p-3">
                       {staff.is_active === 1 ? (
                         <Badge variant="success" size="sm" dot>
-                          Active
+                          {t("Active")}
                         </Badge>
                       ) : (
                         <Badge variant="slate" size="sm">
-                          Inactive
+                          {t("Inactive")}
                         </Badge>
                       )}
                     </td>
@@ -287,7 +289,7 @@ export default function StaffSummaryPage() {
                       {formatTaka(staff.total_due)}
                     </td>
                     <td className="p-3 text-slate-400 tabular-nums text-[11px]">
-                      {staff.last_sale_at ? formatDateTime(staff.last_sale_at) : "&mdash;"}
+                      {staff.last_sale_at ? formatDateTime(staff.last_sale_at) : "-"}
                     </td>
                   </tr>
                 ))
@@ -299,12 +301,12 @@ export default function StaffSummaryPage() {
         {/* Pagination footer */}
         <div className="flex items-center justify-between border-t border-slate-100 p-3 text-xs text-slate-500">
           <span>
-            Showing {staffs.length} of {pagination.total_count} members
+            {t("Showing {count} of {totalCount} members", { count: staffs.length, totalCount: pagination.total_count })}
           </span>
           <div className="flex items-center gap-1">
             <Button
               size="xs"
-              aria-label="Previous page"
+              aria-label={t("Previous page")}
               variant="secondary"
               onClick={() => setPage((p) => Math.max(p - 1, 1))}
               disabled={page <= 1}
@@ -316,7 +318,7 @@ export default function StaffSummaryPage() {
             </span>
             <Button
               size="xs"
-              aria-label="Next page"
+              aria-label={t("Next page")}
               variant="secondary"
               onClick={() => setPage((p) => Math.min(p + 1, pagination.total_pages))}
               disabled={page >= pagination.total_pages}

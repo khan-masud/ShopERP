@@ -26,7 +26,7 @@ export type PermissionFlags = {
 
 export type UserPermissionMap = Record<ModuleKey, PermissionFlags>;
 
-const STAFF_DEFAULT_PERMISSION_MAP: UserPermissionMap = {
+export const STAFF_DEFAULT_PERMISSION_MAP: UserPermissionMap = {
   dashboard: { can_view: true, can_add: false, can_edit: false, can_delete: false },
   products: { can_view: true, can_add: true, can_edit: false, can_delete: false },
   customers: { can_view: true, can_add: true, can_edit: true, can_delete: false },
@@ -36,6 +36,8 @@ const STAFF_DEFAULT_PERMISSION_MAP: UserPermissionMap = {
   expenses: { can_view: false, can_add: false, can_edit: false, can_delete: false },
   audit: { can_view: false, can_add: false, can_edit: false, can_delete: false },
   stock: { can_view: true, can_add: false, can_edit: true, can_delete: false },
+  suppliers: { can_view: false, can_add: false, can_edit: false, can_delete: false },
+  shifts: { can_view: true, can_add: true, can_edit: false, can_delete: false },
   users: { can_view: false, can_add: false, can_edit: false, can_delete: false },
   permissions: { can_view: false, can_add: false, can_edit: false, can_delete: false },
   backup: { can_view: false, can_add: false, can_edit: false, can_delete: false },

@@ -117,6 +117,28 @@ export const ledgerBackfillStatements: string[] = [
    WHERE s.original_total IS NULL`,
 ];
 
+const DEFAULT_BRANCH = `(SELECT id FROM (SELECT id FROM branches WHERE is_default = 1 LIMIT 1) b)`;
+
+/**
+ * Puts data from before branches existed into the main branch. It runs after
+ * migrations and after restoring a backup, and changes nothing the second time.
+ */
+export const branchBackfillStatements: string[] = [
+  `INSERT INTO branches (id, name, is_default)
+   SELECT UUID(), 'Main Branch', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM branches)`,
+
+  `INSERT INTO branch_stock (branch_id, product_id, stock)
+   SELECT b.id, p.id, p.stock
+   FROM products p
+   INNER JOIN branches b ON b.is_default = 1
+   WHERE NOT EXISTS (SELECT 1 FROM branch_stock s WHERE s.product_id = p.id)`,
+
+  ...["users", "sales", "payment_entries", "stock_history", "expenses"].map(
+    (table) => `UPDATE ${table} SET branch_id = ${DEFAULT_BRANCH} WHERE branch_id IS NULL`,
+  ),
+];
+
 /**
  * Older versions stored times with MySQL's NOW() in the server's own time zone,
  * while the app read them as UTC. These statements move those times to UTC.

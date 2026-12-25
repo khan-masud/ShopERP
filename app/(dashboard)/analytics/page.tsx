@@ -18,10 +18,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { useT } from "@/components/providers/LanguageProvider";
+import { BranchFilter } from "@/components/common/BranchFilter";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatCard } from "@/components/ui/StatCard";
+import { formatQuantity } from "@/lib/quantity";
 import { lastDays } from "@/lib/report-ranges";
 import { formatTaka } from "@/lib/utils";
 
@@ -98,15 +101,15 @@ function buildDefaultDateRange() {
   return { from, to };
 }
 
-async function fetchReportsOverview() {
-  const res = await fetch("/api/reports/overview", { cache: "no-store" });
+async function fetchReportsOverview(branchId: string) {
+  const res = await fetch(`/api/reports/overview?${new URLSearchParams({ branchId })}`, { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<ReportsOverviewResponse> | ApiErrorPayload;
   if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load overview");
   return payload.data;
 }
 
-async function fetchProductProfitReport(from: string, to: string, sortBy: ProductSortBy, limit: number) {
-  const params = new URLSearchParams({ from, to, sort_by: sortBy, limit: String(limit) });
+async function fetchProductProfitReport(from: string, to: string, sortBy: ProductSortBy, limit: number, branchId: string) {
+  const params = new URLSearchParams({ from, to, sort_by: sortBy, limit: String(limit), branchId });
   const res = await fetch(`/api/reports/products?${params.toString()}`, { cache: "no-store" });
   const payload = (await res.json()) as ApiSuccess<ProductProfitResponse> | ApiErrorPayload;
   if (!res.ok || !payload.success) throw new Error((payload as ApiErrorPayload).message ?? "Failed to load product report");
@@ -166,12 +169,14 @@ function calculateWindowGrowth(points: TrendPoint[], key: MetricKey, windowSize 
 }
 
 export default function AnalyticsPage() {
+  const t = useT();
   const defaults = useMemo(() => buildDefaultDateRange(), []);
 
   const [fromDate, setFromDate] = useState(defaults.from);
   const [toDate, setToDate] = useState(defaults.to);
   const [productSortBy, setProductSortBy] = useState<ProductSortBy>("profit");
   const [productLimit, setProductLimit] = useState(10);
+  const [branchId, setBranchId] = useState("all");
 
   const [dailyMetric, setDailyMetric] = useState<MetricKey>("sales_total");
   const [monthlyMetric, setMonthlyMetric] = useState<MetricKey>("net_profit");
@@ -190,13 +195,13 @@ export default function AnalyticsPage() {
   );
 
   const { data: overviewData, isLoading: overviewLoading, error: overviewError } = useQuery({
-    queryKey: ["analytics-overview"],
-    queryFn: fetchReportsOverview,
+    queryKey: ["analytics-overview", branchId],
+    queryFn: () => fetchReportsOverview(branchId),
   });
 
   const { data: productData, isLoading: productsLoading, error: productsError } = useQuery({
-    queryKey: ["analytics-products", fromDate, toDate, productSortBy, productLimit],
-    queryFn: () => fetchProductProfitReport(fromDate, toDate, productSortBy, productLimit),
+    queryKey: ["analytics-products", fromDate, toDate, productSortBy, productLimit, branchId],
+    queryFn: () => fetchProductProfitReport(fromDate, toDate, productSortBy, productLimit, branchId),
     enabled: isCustomRangeValid,
   });
 
@@ -250,7 +255,7 @@ export default function AnalyticsPage() {
       <Card className="p-4">
         <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 items-end">
           <div>
-            <label htmlFor="analytics-from-date" className="block text-xs font-medium text-slate-700">From Date</label>
+            <label htmlFor="analytics-from-date" className="block text-xs font-medium text-slate-700">{t("From Date")}</label>
             <input
               id="analytics-from-date"
               type="date"
@@ -261,7 +266,7 @@ export default function AnalyticsPage() {
           </div>
 
           <div>
-            <label htmlFor="analytics-to-date" className="block text-xs font-medium text-slate-700">To Date</label>
+            <label htmlFor="analytics-to-date" className="block text-xs font-medium text-slate-700">{t("To Date")}</label>
             <input
               id="analytics-to-date"
               type="date"
@@ -272,34 +277,39 @@ export default function AnalyticsPage() {
           </div>
 
           <div>
-            <label htmlFor="analytics-product-ranking" className="block text-xs font-medium text-slate-700">Product Ranking</label>
+            <label htmlFor="analytics-product-ranking" className="block text-xs font-medium text-slate-700">{t("Product Ranking")}</label>
             <select
               id="analytics-product-ranking"
               value={productSortBy}
               onChange={(e) => setProductSortBy(e.target.value as ProductSortBy)}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="profit">Top by Gross Profit</option>
-              <option value="margin">Top by Profit Margin %</option>
+              <option value="profit">{t("Top by Gross Profit")}</option>
+              <option value="margin">{t("Top by Profit Margin %")}</option>
             </select>
           </div>
 
           <div>
-            <label htmlFor="analytics-display-limit" className="block text-xs font-medium text-slate-700">Display Limit</label>
+            <label htmlFor="analytics-display-limit" className="block text-xs font-medium text-slate-700">{t("Display Limit")}</label>
             <select
               id="analytics-display-limit"
               value={String(productLimit)}
               onChange={(e) => setProductLimit(Number(e.target.value))}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
             >
-              <option value="10">Top 10 items</option>
-              <option value="20">Top 20 items</option>
-              <option value="30">Top 30 items</option>
-              <option value="50">Top 50 items</option>
+              <option value="10">{t("Top 10 items")}</option>
+              <option value="20">{t("Top 20 items")}</option>
+              <option value="30">{t("Top 30 items")}</option>
+              <option value="50">{t("Top 50 items")}</option>
             </select>
           </div>
 
           <div>
+            <BranchFilter
+              value={branchId}
+              onChange={setBranchId}
+              className="mb-2 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+            />
             <Button
               size="sm"
               variant="secondary"
@@ -310,20 +320,21 @@ export default function AnalyticsPage() {
                 setToDate(fallback.to);
                 setProductSortBy("profit");
                 setProductLimit(10);
+                setBranchId("all");
               }}
             >
               <RotateCcw size={13} />
-              Reset Filters
+              {t("Reset Filters")}
             </Button>
           </div>
         </div>
       </Card>
 
       {overviewLoading ? (
-        <Card className="p-8 text-center text-xs text-slate-500">Loading analytics...</Card>
+        <Card className="p-8 text-center text-xs text-slate-500">{t("Loading analytics...")}</Card>
       ) : null}
       {overviewError ? (
-        <Card className="p-8 text-center text-xs text-rose-600">{overviewError.message}</Card>
+        <Card className="p-8 text-center text-xs text-rose-600">{t(overviewError.message)}</Card>
       ) : null}
 
       {overviewData ? (
@@ -331,32 +342,32 @@ export default function AnalyticsPage() {
           {/* Core Business Health Metrics */}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              title="Monthly Sales"
+              title={t("Monthly Sales")}
               value={formatTaka(overviewData.monthly_summary.sales_total)}
               accent="blue"
               icon={<DollarSign size={15} />}
-              hint="Gross revenue this month"
+              hint={t("Gross revenue this month")}
             />
             <StatCard
-              title="Monthly Net Profit"
+              title={t("Monthly Net Profit")}
               value={formatTaka(overviewData.monthly_summary.net_profit)}
               accent={overviewData.monthly_summary.net_profit >= 0 ? "green" : "red"}
               icon={<TrendingUp size={15} />}
-              hint="Real profit after expenses"
+              hint={t("Real profit after expenses")}
             />
             <StatCard
-              title="Outstanding Due"
+              title={t("Outstanding Due")}
               value={formatTaka(overviewData.outstanding_due)}
               accent={overviewData.outstanding_due > 0 ? "orange" : "slate"}
               icon={<CreditCard size={15} />}
-              hint="Pending customer debt"
+              hint={t("Pending customer debt")}
             />
             <StatCard
-              title="Due Recovery Ratio"
+              title={t("Due Recovery Ratio")}
               value={formatPercent(monthlyCollectionEfficiency)}
               accent="green"
               icon={<Activity size={15} />}
-              hint="Collected vs credit issued"
+              hint={t("Collected vs credit issued")}
             />
           </div>
 
@@ -364,42 +375,42 @@ export default function AnalyticsPage() {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Card className="p-4">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Weekly Sales Growth
+                {t("Weekly Sales Growth")}
               </span>
               <p className="mt-1 text-xl font-bold tracking-tight text-slate-900 font-mono">
                 {formatPercent(weeklySalesGrowth)}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">Last 7d vs prior 7d</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{t("Last 7d vs prior 7d")}</p>
             </Card>
 
             <Card className="p-4">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Weekly Profit Growth
+                {t("Weekly Profit Growth")}
               </span>
               <p className="mt-1 text-xl font-bold tracking-tight text-emerald-600 font-mono">
                 {formatPercent(weeklyProfitGrowth)}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">Net margin momentum</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{t("Net margin momentum")}</p>
             </Card>
 
             <Card className="p-4">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Expense Ratio
+                {t("Expense Ratio")}
               </span>
               <p className="mt-1 text-xl font-bold tracking-tight text-rose-600 font-mono">
                 {formatPercent(monthlyExpenseRatio)}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">Expenses / Total Sales</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{t("Expenses / Total Sales")}</p>
             </Card>
 
             <Card className="p-4">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Monthly Net Margin
+                {t("Monthly Net Margin")}
               </span>
               <p className="mt-1 text-xl font-bold tracking-tight text-emerald-600 font-mono">
                 {formatPercent(monthlyNetMargin)}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">Net profit / Gross revenue</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{t("Net profit / Gross revenue")}</p>
             </Card>
           </div>
 
@@ -410,7 +421,7 @@ export default function AnalyticsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                    Daily Trajectory (Last {overviewData.meta.day_window} Days)
+                    {t("Daily Trajectory (Last {days} Days)", { days: overviewData.meta.day_window })}
                   </h4>
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -424,7 +435,7 @@ export default function AnalyticsPage() {
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                       }`}
                     >
-                      {opt.label}
+                      {t(opt.label)}
                     </button>
                   ))}
                 </div>
@@ -441,7 +452,7 @@ export default function AnalyticsPage() {
                         tickFormatter={(v: number) => formatCompactMoney(v)}
                       />
                       <Tooltip
-                        formatter={(val) => [formatTaka(Number(val ?? 0)), selectedDailyMetric.label]}
+                        formatter={(val) => [formatTaka(Number(val ?? 0)), t(selectedDailyMetric.label)]}
                       />
                       <Area
                         type="monotone"
@@ -461,7 +472,7 @@ export default function AnalyticsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                    Monthly Trajectory (Last {overviewData.meta.month_window} Months)
+                    {t("Monthly Trajectory (Last {months} Months)", { months: overviewData.meta.month_window })}
                   </h4>
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -475,7 +486,7 @@ export default function AnalyticsPage() {
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                       }`}
                     >
-                      {opt.label}
+                      {t(opt.label)}
                     </button>
                   ))}
                 </div>
@@ -492,7 +503,7 @@ export default function AnalyticsPage() {
                         tickFormatter={(v: number) => formatCompactMoney(v)}
                       />
                       <Tooltip
-                        formatter={(val) => [formatTaka(Number(val ?? 0)), selectedMonthlyMetric.label]}
+                        formatter={(val) => [formatTaka(Number(val ?? 0)), t(selectedMonthlyMetric.label)]}
                       />
                       <Area
                         type="monotone"
@@ -513,45 +524,45 @@ export default function AnalyticsPage() {
             <div className="border-b border-slate-100 p-4 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold tracking-tight text-slate-900">
-                  Product Profit Leaderboard
+                  {t("Product Profit Leaderboard")}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Top performing revenue generating catalog items for selected date range
+                  {t("Top performing revenue generating catalog items for selected date range")}
                 </p>
               </div>
-              <Badge variant="blue">{productData?.products.length ?? 0} Products Ranked</Badge>
+              <Badge variant="blue">{t("{count} Products Ranked", { count: productData?.products.length ?? 0 })}</Badge>
             </div>
 
             <div className="overflow-x-auto">
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                   <tr>
-                    <th className="p-3 text-left">Rank</th>
-                    <th className="p-3 text-left">Product</th>
-                    <th className="p-3 text-right">Units Sold</th>
-                    <th className="p-3 text-right">Total Revenue</th>
-                    <th className="p-3 text-right">Cost</th>
-                    <th className="p-3 text-right">Gross Profit</th>
-                    <th className="p-3 text-right">Margin %</th>
+                    <th className="p-3 text-left">{t("Rank")}</th>
+                    <th className="p-3 text-left">{t("Product")}</th>
+                    <th className="p-3 text-right">{t("Units Sold")}</th>
+                    <th className="p-3 text-right">{t("Total Revenue")}</th>
+                    <th className="p-3 text-right">{t("Cost")}</th>
+                    <th className="p-3 text-right">{t("Gross Profit")}</th>
+                    <th className="p-3 text-right">{t("Margin %")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {productsLoading ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-slate-400">
-                        Calculating product profit metrics...
+                        {t("Calculating product profit metrics...")}
                       </td>
                     </tr>
                   ) : productsError ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-rose-600">
-                        {productsError.message}
+                        {t(productsError.message)}
                       </td>
                     </tr>
                   ) : productData?.products.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-slate-400">
-                        No product transactions found in this period.
+                        {t("No product transactions found in this period.")}
                       </td>
                     </tr>
                   ) : (
@@ -560,7 +571,7 @@ export default function AnalyticsPage() {
                         <td className="p-3 font-bold text-slate-400">#{item.rank}</td>
                         <td className="p-3 font-semibold text-slate-900">{item.product_name}</td>
                         <td className="p-3 text-right font-mono tabular-nums text-slate-700">
-                          {item.total_quantity}
+                          {formatQuantity(item.total_quantity)}
                         </td>
                         <td className="p-3 text-right font-bold text-slate-900 tabular-nums">
                           {formatTaka(item.sales_total)}

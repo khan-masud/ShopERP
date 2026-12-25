@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { addDays, businessRange, businessToday } from "@/lib/server/business-time";
+import { branchScope } from "@/lib/server/branches";
 import { assertCanViewReports } from "@/lib/server/permissions";
 import { groupMetrics, loadCustomerTotals, loadDailyMetrics } from "@/lib/server/reports/ledger";
 import { parsePositiveInt } from "@/lib/server/request";
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
     const wholeRange = dayRange.start < monthRange.start ? dayRange : monthRange;
 
     const [days, customers] = await Promise.all([
-      loadDailyMetrics(wholeRange),
+      loadDailyMetrics({ ...wholeRange, branchId: branchScope(user, searchParams) }),
       loadCustomerTotals(),
     ]);
 

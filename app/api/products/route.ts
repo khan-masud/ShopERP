@@ -3,11 +3,14 @@ import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { DEFAULT_PRODUCT_CATEGORIES } from "@/lib/product-categories";
+import { isMeasuredUnit } from "@/lib/quantity";
 import { logAudit } from "@/lib/server/audit";
 import { addDays, businessToday } from "@/lib/server/business-time";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { assertPermission, canViewCost } from "@/lib/server/permissions";
 import {
+  BRANCH_STOCK_JOIN,
+  PRODUCT_COLUMNS,
   productFieldsSchema,
   type ProductRow,
   quantitySchema,
@@ -15,6 +18,7 @@ import {
 } from "@/lib/server/products";
 import { parsePositiveInt, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
+import { assertQuantityFits, changeStock, lockProducts, requireActiveProduct } from "@/lib/server/stock";
 import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
 import { getShopTimeZone, getSiteSettingsProfile } from "@/lib/server/site-settings";
 
@@ -116,13 +120,13 @@ export async function GET(request: NextRequest) {
     }
 
     if (inStockOnly) {
-      conditions.push("p.stock > 0");
+      conditions.push("bs.stock > 0");
     }
 
     if (stockStatus === "low_stock") {
-      conditions.push("p.stock > 0 AND p.stock <= p.min_stock");
+      conditions.push("bs.stock > 0 AND bs.stock <= p.min_stock");
     } else if (stockStatus === "out_of_stock") {
-      conditions.push("p.stock <= 0");
+      conditions.push("COALESCE(bs.stock, 0) <= 0");
     }
 
     if (expiryStatus === "expiring_30d") {
@@ -163,39 +167,27 @@ export async function GET(request: NextRequest) {
 
     const [products, summaryRows, categoryRows, showCost] = await Promise.all([
       dbQuery<ProductRow[]>(
-        `SELECT
-           p.id,
-           p.name,
-           p.category,
-           p.sku,
-           p.unit,
-           p.buy_price,
-           p.sell_price,
-           p.stock,
-           p.min_stock,
-           p.supplier,
-           p.expiry_date,
-           p.is_active,
-           p.created_at,
-           p.updated_at
+        `SELECT ${PRODUCT_COLUMNS}
          FROM products p
+         ${BRANCH_STOCK_JOIN}
          ${listJoin}
          ${where}
          ${orderBy}
          LIMIT ?
          OFFSET ?`,
-        [...values, pageSize, offset],
+        [user.branch_id, ...values, pageSize, offset],
       ),
       dbQuery<ProductSummaryRow[]>(
         `SELECT
            COUNT(*) AS total_count,
-           COALESCE(SUM(CASE WHEN p.stock > 0 AND p.stock <= p.min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count,
-           COALESCE(SUM(CASE WHEN p.stock <= 0 THEN 1 ELSE 0 END), 0) AS stock_out_count,
+           COALESCE(SUM(CASE WHEN bs.stock > 0 AND bs.stock <= p.min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count,
+           COALESCE(SUM(CASE WHEN COALESCE(bs.stock, 0) <= 0 THEN 1 ELSE 0 END), 0) AS stock_out_count,
            COALESCE(SUM(CASE WHEN p.expiry_date BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS expiring_soon_count,
-           COALESCE(SUM(p.stock * p.buy_price), 0) AS total_product_value
+           COALESCE(SUM(bs.stock * p.buy_price), 0) AS total_product_value
          FROM products p
+         ${BRANCH_STOCK_JOIN}
          ${where}`,
-        [...expiryWindow, ...values],
+        [...expiryWindow, user.branch_id, ...values],
       ),
       dbQuery<CategoryRow[]>(
         `SELECT DISTINCT category FROM products WHERE is_active = 1 ORDER BY category LIMIT 500`,
@@ -238,23 +230,26 @@ export async function POST(request: NextRequest) {
     const sku = payload.sku?.toUpperCase() || generateSku(payload.name);
     const minStock = payload.min_stock ?? (await getSiteSettingsProfile()).low_stock_threshold;
     const productId = randomUUID();
+    const unit = payload.unit || "pcs";
+    const allowFraction = payload.allow_fraction ?? isMeasuredUnit(unit);
+    assertQuantityFits({ name: payload.name, allow_fraction: Number(allowFraction) }, payload.stock);
 
     const product = await withTransaction(async (conn) => {
       await conn.execute(
         `INSERT INTO products (
-          id, name, category, sku, unit,
+          id, name, category, sku, unit, allow_fraction,
           buy_price, sell_price, stock, min_stock,
           supplier, expiry_date, is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, NOW(), NOW())`,
         [
           productId,
           payload.name,
           payload.category,
           sku,
-          payload.unit || "pcs",
+          unit,
+          allowFraction,
           payload.buy_price,
           payload.sell_price,
-          payload.stock,
           minStock,
           payload.supplier?.trim() || null,
           payload.expiry_date || null,
@@ -262,13 +257,19 @@ export async function POST(request: NextRequest) {
       );
 
       if (payload.stock > 0) {
+        const locked = await lockProducts(conn, [productId], user.branch_id);
+        await changeStock(conn, {
+          product: requireActiveProduct(locked, productId),
+          branchId: user.branch_id,
+          type: "restock",
+          change: payload.stock,
+          note: "Opening stock",
+          userId: user.id,
+        });
+      } else {
         await conn.execute(
-          `INSERT INTO stock_history (
-            id, product_id, product_name, change_type,
-            quantity_change, quantity_before, quantity_after,
-            note, created_by, created_at
-          ) VALUES (UUID(), ?, ?, 'restock', ?, 0, ?, 'Opening stock', ?, NOW())`,
-          [productId, payload.name, payload.stock, payload.stock, user.id],
+          "INSERT INTO branch_stock (branch_id, product_id, stock) VALUES (?, ?, 0)",
+          [user.branch_id, productId],
         );
       }
 
@@ -286,11 +287,8 @@ export async function POST(request: NextRequest) {
       );
 
       const [rows] = await conn.query<ProductRow[]>(
-        `SELECT id, name, category, sku, unit, buy_price, sell_price, stock, min_stock,
-                supplier, expiry_date, is_active, created_at, updated_at
-         FROM products
-         WHERE id = ?`,
-        [productId],
+        `SELECT ${PRODUCT_COLUMNS} FROM products p ${BRANCH_STOCK_JOIN} WHERE p.id = ?`,
+        [user.branch_id, productId],
       );
 
       return rows[0];

@@ -1,9 +1,16 @@
+import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { logAudit } from "@/lib/server/audit";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
-import { productFieldsSchema, type ProductRow, withoutCost } from "@/lib/server/products";
+import {
+  BRANCH_STOCK_JOIN,
+  PRODUCT_COLUMNS,
+  productFieldsSchema,
+  type ProductRow,
+  withoutCost,
+} from "@/lib/server/products";
 import { readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
@@ -33,26 +40,12 @@ export async function PATCH(
 
     const updatedProduct = await withTransaction(async (conn) => {
       const [rows] = await conn.query<ProductRow[]>(
-        `SELECT
-           id,
-           name,
-           category,
-           sku,
-           unit,
-           buy_price,
-           sell_price,
-           stock,
-           min_stock,
-           supplier,
-           expiry_date,
-           is_active,
-           created_at,
-           updated_at
-         FROM products
-         WHERE id = ?
-         LIMIT 1
-         FOR UPDATE`,
-        [productId],
+        `SELECT ${PRODUCT_COLUMNS}
+         FROM products p
+         ${BRANCH_STOCK_JOIN}
+         WHERE p.id = ?
+         FOR UPDATE OF p`,
+        [user.branch_id, productId],
       );
 
       const existing = rows[0];
@@ -62,6 +55,25 @@ export async function PATCH(
 
       const targetSku = payload.sku?.trim().toUpperCase() || existing.sku;
 
+      const allowFraction = payload.allow_fraction ?? existing.allow_fraction === 1;
+      if (!allowFraction && existing.allow_fraction === 1) {
+        const [parts] = await conn.query<RowDataPacket[]>(
+          "SELECT 1 FROM branch_stock WHERE product_id = ? AND stock <> FLOOR(stock) LIMIT 1",
+          [productId],
+        );
+        if (parts.length > 0) {
+          throw new ApiError(409, "Correct the stock to a whole number before selling in whole units only");
+        }
+      }
+
+      if (Number(existing.sell_price) !== payload.sell_price) {
+        await conn.execute(
+          `INSERT INTO product_prices (id, product_id, sell_price, replaced_at)
+           VALUES (UUID(), ?, ?, NOW())`,
+          [productId, existing.sell_price],
+        );
+      }
+
       await conn.execute(
         `UPDATE products
          SET
@@ -69,6 +81,7 @@ export async function PATCH(
            category = ?,
            sku = ?,
            unit = ?,
+           allow_fraction = ?,
            buy_price = ?,
            sell_price = ?,
            min_stock = ?,
@@ -81,6 +94,7 @@ export async function PATCH(
           payload.category,
           targetSku,
           payload.unit.trim(),
+          allowFraction,
           payload.buy_price,
           payload.sell_price,
           payload.min_stock,
@@ -91,25 +105,11 @@ export async function PATCH(
       );
 
       const [updatedRows] = await conn.query<ProductRow[]>(
-        `SELECT
-           id,
-           name,
-           category,
-           sku,
-           unit,
-           buy_price,
-           sell_price,
-           stock,
-           min_stock,
-           supplier,
-           expiry_date,
-           is_active,
-           created_at,
-           updated_at
-         FROM products
-         WHERE id = ?
-         LIMIT 1`,
-        [productId],
+        `SELECT ${PRODUCT_COLUMNS}
+         FROM products p
+         ${BRANCH_STOCK_JOIN}
+         WHERE p.id = ?`,
+        [user.branch_id, productId],
       );
 
       await logAudit(
@@ -151,26 +151,12 @@ export async function DELETE(
 
     const deletedProduct = await withTransaction(async (conn) => {
       const [rows] = await conn.query<ProductRow[]>(
-        `SELECT
-           id,
-           name,
-           category,
-           sku,
-           unit,
-           buy_price,
-           sell_price,
-           stock,
-           min_stock,
-           supplier,
-           expiry_date,
-           is_active,
-           created_at,
-           updated_at
-         FROM products
-         WHERE id = ? AND is_active = 1
-         LIMIT 1
-         FOR UPDATE`,
-        [productId],
+        `SELECT ${PRODUCT_COLUMNS}
+         FROM products p
+         ${BRANCH_STOCK_JOIN}
+         WHERE p.id = ? AND p.is_active = 1
+         FOR UPDATE OF p`,
+        [user.branch_id, productId],
       );
 
       const existing = rows[0];

@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/components/providers/LanguageProvider";
 import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Boxes, ClipboardList, FileClock, ShoppingCart } from "lucide-react";
@@ -54,6 +55,7 @@ const allShortcuts: ShortcutConfig[] = [
 ];
 
 export function DashboardShortcuts({ allowed }: { allowed: Record<string, boolean> }) {
+  const t = useT();
   const router = useRouter();
   const shortcuts = useMemo(() => allShortcuts.filter((item) => allowed[item.href]), [allowed]);
 
@@ -115,9 +117,9 @@ export function DashboardShortcuts({ allowed }: { allowed: Record<string, boolea
 
             <div className="mt-3">
               <p className="text-xs font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
-                {shortcut.label}
+                {t(shortcut.label)}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">{shortcut.description}</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{t(shortcut.description)}</p>
             </div>
           </button>
         );

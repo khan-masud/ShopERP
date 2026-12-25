@@ -1,7 +1,7 @@
-import type { Metadata } from "next";
+import { titled } from "@/lib/server/language";
 import { guardAdminPage } from "@/lib/server/page-guards";
 
-export const metadata: Metadata = { title: "Staff Summary" };
+export const generateMetadata = titled("Staff Summary");
 
 export default async function StaffSummaryLayout({
   children,

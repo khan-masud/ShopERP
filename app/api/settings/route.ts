@@ -1,9 +1,11 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { contrastWithWhite } from "@/lib/color";
+import { LANGUAGES } from "@/lib/i18n/language";
 import { logAudit } from "@/lib/server/audit";
 import { isValidTimeZone } from "@/lib/server/business-time";
 import { withTransaction } from "@/lib/server/db";
+import { quantitySchema } from "@/lib/server/products";
 import { readJson } from "@/lib/server/request";
 import { requireAdminFromRequest } from "@/lib/server/require-user";
 import { getSiteSettingsProfile } from "@/lib/server/site-settings";
@@ -40,11 +42,13 @@ const settingsSchema = z.object({
   receipt_footer: z.string().trim().max(500).nullable().optional(),
   primary_color: colorSchema.optional(),
   accent_color: colorSchema.optional(),
-  low_stock_threshold: z.number().int().min(0).max(1_000_000).optional(),
+  low_stock_threshold: quantitySchema.optional(),
   vat_percent: z.number().min(0).max(100).optional(),
   vat_mode: z.enum(["inclusive", "exclusive"]).optional(),
   staff_max_discount_percent: z.number().min(0).max(100).optional(),
   is_pos_rounding_enabled: z.boolean().optional(),
+  is_shift_required: z.boolean().optional(),
+  language: z.enum(LANGUAGES).optional(),
   maintenance_mode: z.boolean().optional(),
 });
 
@@ -89,6 +93,8 @@ export async function PUT(request: NextRequest) {
       is_pos_rounding_enabled: Number(
         payload.is_pos_rounding_enabled ?? current.is_pos_rounding_enabled,
       ),
+      is_shift_required: Number(payload.is_shift_required ?? current.is_shift_required),
+      language: payload.language ?? current.language,
       maintenance_mode: Number(payload.maintenance_mode ?? current.maintenance_mode),
     };
     const columns = Object.keys(values);

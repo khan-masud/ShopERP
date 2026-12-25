@@ -22,7 +22,7 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     name: settings.site_name,
     short_name: settings.short_name,
     description: settings.tagline || "Point of sale, stock and customer dues for shops.",
-    start_url: "/dashboard",
+    start_url: "/pos",
     display: "standalone",
     background_color: "#f1f5f9",
     theme_color: settings.primary_color,
@@ -32,6 +32,9 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
         sizes: "48x48",
         type: iconTypeByPath(iconPath),
       },
+      { src: "/icons/app-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/icons/app-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/icons/app-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
 }
