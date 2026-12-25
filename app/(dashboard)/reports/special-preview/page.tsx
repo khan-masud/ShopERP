@@ -4,23 +4,23 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
-import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatCard } from "@/components/ui/StatCard";
-import { formatDate, formatDateTime, formatTaka, getRuntimeSiteSettings } from "@/lib/utils";
-
-type GroupBy = "day" | "month";
-type SpecialReportCardKey =
-  | "daily"
-  | "previous_day"
-  | "last_week"
-  | "last_15_days"
-  | "last_month"
-  | "last_3_month"
-  | "last_6_month"
-  | "last_12_month"
-  | "custom";
+import { paymentMethodLabel } from "@/lib/payment-methods";
+import {
+  exportReportExcel,
+  exportReportPdf,
+  formatMonth,
+  formatUnits,
+  moneyCell,
+  printReport,
+  textCell,
+  unitsCell,
+  type ReportDocument,
+} from "@/lib/report-document";
+import { isValidRange, type GroupBy } from "@/lib/report-ranges";
+import { formatDate, formatDateTime, formatTaka } from "@/lib/utils";
 
 type ApiSuccess<T> = {
   success: true;
@@ -39,6 +39,7 @@ type SummaryResponse = {
     group_by: GroupBy;
   };
   summary: {
+    refund_total: number;
     sale_count: number;
     sales_total: number;
     due_total: number;
@@ -62,6 +63,7 @@ type SummaryResponse = {
     gross_profit: number;
     net_profit: number;
   }>;
+  payments_by_method: Array<{ method: string; net_amount: number }>;
   inventory: {
     snapshot: {
       total_products: number;
@@ -101,58 +103,8 @@ type SummaryResponse = {
   }>;
 };
 
-const labelByKey: Record<SpecialReportCardKey, string> = {
-  daily: "Daily Report",
-  previous_day: "Previous Day Report",
-  last_week: "Last Week Report",
-  last_15_days: "Last 15 Days Report",
-  last_month: "Last Month Report",
-  last_3_month: "Last 3 Month Report",
-  last_6_month: "Last 6 Month Report",
-  last_12_month: "Last 12 Month Report",
-  custom: "Custom Range Report",
-};
-
-function isIsoDate(value: string | null) {
-  return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
-}
-
-function toNumber(value: unknown) {
-  const parsed = Number(value ?? 0);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function formatUnits(value: number) {
-  return new Intl.NumberFormat("en-BD", {
-    maximumFractionDigits: 2,
-  }).format(toNumber(value));
-}
-
-function formatMonthValue(value: string) {
-  const match = value.match(/^(\d{4})-(\d{2})$/);
-  if (!match) {
-    return value;
-  }
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const date = new Date(Date.UTC(year, month - 1, 1));
-
-  const shortMonth = new Intl.DateTimeFormat("en", {
-    month: "short",
-    timeZone: "UTC",
-  }).format(date);
-
-  return `${shortMonth}-${year}`;
-}
-
-function formatSpecialPeriod(period: string, groupBy: GroupBy) {
-  if (groupBy === "month") {
-    return formatMonthValue(period);
-  }
-
-  return formatDate(period);
-}
+const formatPeriod = (period: string, groupBy: GroupBy) =>
+  groupBy === "month" ? formatMonth(period) : formatDate(period);
 
 function paginateRows<T>(rows: T[], page: number, pageSize: number) {
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -173,11 +125,16 @@ function getSummaryItems(report: SummaryResponse) {
     { label: "Sales Total", value: formatTaka(report.summary.sales_total) },
     { label: "Total Due", value: formatTaka(report.summary.due_total) },
     { label: "Due Collected", value: formatTaka(report.summary.due_collected) },
+    { label: "Refunded", value: formatTaka(report.summary.refund_total) },
+    ...report.payments_by_method.map((item) => ({
+      label: `Received by ${paymentMethodLabel(item.method)}`,
+      value: formatTaka(item.net_amount),
+    })),
     { label: "Total Expenses", value: formatTaka(report.summary.expense_total) },
     { label: "Gross Profit", value: formatTaka(report.summary.gross_profit) },
     { label: "Net Profit", value: formatTaka(report.summary.net_profit) },
-    { label: "Sales Amount Collected", value: formatTaka(report.summary.sales_amount_collected) },
-    { label: "Net Sales Amount", value: formatTaka(report.summary.net_sales_amount) },
+    { label: "Money Received", value: formatTaka(report.summary.sales_amount_collected) },
+    { label: "Received After Expenses", value: formatTaka(report.summary.net_sales_amount) },
     { label: "Total Customers", value: String(report.summary.total_customers) },
     { label: "Due Customers", value: String(report.summary.due_customers_count) },
     { label: "Total Due (Overall)", value: formatTaka(report.summary.outstanding_due) },
@@ -188,19 +145,6 @@ function getSummaryItems(report: SummaryResponse) {
     { label: "Stock Out Units", value: formatUnits(report.inventory.movement.sold_units) },
     { label: "Stock Adj. Units", value: formatUnits(report.inventory.movement.adjustment_net_units) },
   ];
-}
-
-function getShopDocumentLines() {
-  const settings = getRuntimeSiteSettings();
-  const contactLine = [
-    settings.phone_number ? `Phone: ${settings.phone_number}` : null,
-    settings.address ? `Address: ${settings.address}` : null,
-  ].filter(Boolean).join(" | ");
-
-  return {
-    settings,
-    contactLine,
-  };
 }
 
 async function fetchRangeSummary(from: string, to: string, groupBy: GroupBy) {
@@ -219,118 +163,77 @@ async function fetchRangeSummary(from: string, to: string, groupBy: GroupBy) {
   return payload.data;
 }
 
-function buildPrintableHtml(
-  report: SummaryResponse,
-  title: string,
-  from: string,
-  to: string,
-  groupBy: GroupBy,
-  generatedAt: string,
-) {
-  const { settings, contactLine } = getShopDocumentLines();
-  const summaryRows = getSummaryItems(report)
-    .map((item) => `<tr><td>${item.label}</td><td>${item.value}</td></tr>`)
-    .join("");
+function toDocument(report: SummaryResponse, title: string, generatedAt: string): ReportDocument {
+  const { from, to, group_by: groupBy } = report.range;
 
-  const trendRows = report.trend
-    .map(
-      (row) => `<tr>
-<td>${formatSpecialPeriod(row.period, groupBy)}</td>
-<td style="text-align:right">${row.sale_count}</td>
-<td style="text-align:right">${formatTaka(row.sales_total)}</td>
-<td style="text-align:right">${formatTaka(row.due_total)}</td>
-<td style="text-align:right">${formatTaka(row.due_collected)}</td>
-<td style="text-align:right">${formatTaka(row.expense_total)}</td>
-<td style="text-align:right">${formatTaka(row.gross_profit)}</td>
-<td style="text-align:right">${formatTaka(row.net_profit)}</td>
-</tr>`,
-    )
-    .join("");
-
-  const stockRows = report.stock_changes
-    .map(
-      (row) => `<tr>
-<td>${row.last_changed_at}</td>
-<td>${row.product_name}</td>
-<td style="text-align:right">${row.entry_count}</td>
-<td style="text-align:right">${row.restocked_units}</td>
-<td style="text-align:right">${row.sold_units}</td>
-<td style="text-align:right">${row.adjustment_units}</td>
-<td style="text-align:right">${row.net_change_units}</td>
-</tr>`,
-    )
-    .join("");
-
-  const expenseRows = report.expense_breakdown
-    .map(
-      (row) => `<tr>
-<td>${row.category}</td>
-<td style="text-align:right">${row.expense_count}</td>
-<td style="text-align:right">${formatTaka(row.total_amount)}</td>
-</tr>`,
-    )
-    .join("");
-
-  const dueRows = report.top_due_customers
-    .map(
-      (row) => `<tr>
-<td>${row.name || "Walk-in"}</td>
-<td>${row.phone}</td>
-<td style="text-align:right">${formatTaka(row.due)}</td>
-</tr>`,
-    )
-    .join("");
-
-  return `<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>${settings.site_name} ${title}</title>
-    <style>
-      body { font-family: Arial, sans-serif; color: #0f172a; margin: 20px; }
-      h1 { margin: 0 0 8px; font-size: 22px; }
-      h2 { margin: 18px 0 8px; font-size: 16px; }
-      table { width: 100%; border-collapse: collapse; margin-top: 6px; }
-      th, td { border: 1px solid #dbe2ea; padding: 6px 8px; font-size: 11px; }
-      th { text-align: left; background: #f8fafc; }
-      .meta { color: #475569; font-size: 12px; }
-    </style>
-  </head>
-  <body>
-    <h1>${settings.site_name}</h1>
-    ${contactLine ? `<p class="meta">${contactLine}</p>` : ""}
-    <h2>${title}</h2>
-    <p class="meta">Range: ${formatDate(from)} to ${formatDate(to)} | Group By: ${groupBy} | Generated: ${formatDateTime(generatedAt)}</p>
-
-    <h2>Summary</h2>
-    <table><tbody>${summaryRows}</tbody></table>
-
-    <h2>Trend</h2>
-    <table><thead><tr><th>Period</th><th>Sell</th><th>Sales Total</th><th>Total Due</th><th>Due Collected</th><th>Total Expenses</th><th>Gross Profit</th><th>Net Profit</th></tr></thead><tbody>${trendRows || "<tr><td colspan=\"8\">No data</td></tr>"}</tbody></table>
-
-    <h2>Stock Changes</h2>
-    <table><thead><tr><th>Last Changed</th><th>Product</th><th>Entries</th><th>Restocked</th><th>Sold</th><th>Adjusted</th><th>Net Change</th></tr></thead><tbody>${stockRows || "<tr><td colspan=\"7\">No data</td></tr>"}</tbody></table>
-
-    <h2>Expense Breakdown</h2>
-    <table><thead><tr><th>Category</th><th>Entries</th><th>Total Amount</th></tr></thead><tbody>${expenseRows || "<tr><td colspan=\"3\">No data</td></tr>"}</tbody></table>
-
-    <h2>Top Due Customers</h2>
-    <table><thead><tr><th>Customer</th><th>Phone</th><th>Due</th></tr></thead><tbody>${dueRows || "<tr><td colspan=\"3\">No data</td></tr>"}</tbody></table>
-  </body>
-</html>`;
+  return {
+    title,
+    fileName: `special-report-${from}-to-${to}`,
+    from,
+    to,
+    groupBy,
+    generatedAt,
+    summary: getSummaryItems(report),
+    tables: [
+      {
+        title: "Trend",
+        columns: ["Period", "Sell", "Sales Total", "Total Due", "Due Collected", "Total Expenses", "Gross Profit", "Net Profit"],
+        rows: report.trend.map((row) => [
+          textCell(formatPeriod(row.period, groupBy)),
+          unitsCell(row.sale_count),
+          moneyCell(row.sales_total),
+          moneyCell(row.due_total),
+          moneyCell(row.due_collected),
+          moneyCell(row.expense_total),
+          moneyCell(row.gross_profit),
+          moneyCell(row.net_profit),
+        ]),
+      },
+      {
+        title: "Stock Changes",
+        columns: ["Last Changed", "Product", "Entries", "Restocked", "Sold", "Adjusted", "Net Change"],
+        rows: report.stock_changes.map((row) => [
+          textCell(row.last_changed_at),
+          textCell(row.product_name),
+          unitsCell(row.entry_count),
+          unitsCell(row.restocked_units),
+          unitsCell(row.sold_units),
+          unitsCell(row.adjustment_units),
+          unitsCell(row.net_change_units),
+        ]),
+      },
+      {
+        title: "Expense Breakdown",
+        columns: ["Category", "Entries", "Total Amount"],
+        rows: report.expense_breakdown.map((row) => [
+          textCell(row.category),
+          unitsCell(row.expense_count),
+          moneyCell(row.total_amount),
+        ]),
+      },
+      {
+        title: "Top Due Customers",
+        columns: ["Customer", "Phone", "Due"],
+        rows: report.top_due_customers.map((row) => [
+          textCell(row.name || "No name"),
+          textCell(row.phone),
+          moneyCell(row.due),
+        ]),
+      },
+    ],
+  };
 }
 
 export default function SpecialPreviewPage() {
   const searchParams = useSearchParams();
 
-  const key = (searchParams.get("key") ?? "custom") as SpecialReportCardKey;
-  const label = searchParams.get("label") ?? labelByKey[key] ?? "Special Range Report";
-  const from = searchParams.get("from");
-  const to = searchParams.get("to");
+  const label = searchParams.get("label") || "Custom Range Report";
+  const from = searchParams.get("from") ?? "";
+  const to = searchParams.get("to") ?? "";
   const groupBy = (searchParams.get("groupBy") === "month" ? "month" : "day") as GroupBy;
-  const generatedAt = searchParams.get("generatedAt") ?? new Date().toISOString();
+  const [generatedAt] = useState(() => new Date().toISOString());
 
-  const isValidRange = isIsoDate(from) && isIsoDate(to) && String(from) <= String(to);
+  const hasValidRange = isValidRange(from, to);
 
   const [trendPage, setTrendPage] = useState(1);
   const [stockPage, setStockPage] = useState(1);
@@ -341,10 +244,10 @@ export default function SpecialPreviewPage() {
   const [expensePageSize, setExpensePageSize] = useState(10);
   const [duePageSize, setDuePageSize] = useState(10);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ["special-preview-range", from, to, groupBy],
-    queryFn: () => fetchRangeSummary(from!, to!, groupBy),
-    enabled: Boolean(isValidRange),
+    queryFn: () => fetchRangeSummary(from, to, groupBy),
+    enabled: hasValidRange,
   });
 
   const trendPager = useMemo(
@@ -367,155 +270,38 @@ export default function SpecialPreviewPage() {
     [data?.top_due_customers, duePage, duePageSize],
   );
 
-  function handlePrint() {
-    if (!data || !from || !to) {
-      toast.error("Report not ready");
-      return;
-    }
-
-    const popup = window.open("", "_blank", "width=1200,height=900");
-    if (!popup) {
-      toast.error("Popup blocked. Please allow popups.");
-      return;
-    }
-
-    popup.document.open();
-    popup.document.write(buildPrintableHtml(data, label, from, to, groupBy, generatedAt));
-    popup.document.close();
-    popup.focus();
-    popup.print();
-  }
-
-  async function handleExportPdf() {
-    if (!data || !from || !to) {
-      toast.error("Report not ready");
+  async function exportWith(action: (report: ReportDocument) => Promise<unknown> | unknown) {
+    if (!data) {
+      toast.error("The report is not ready yet");
       return;
     }
 
     try {
-      const { settings, contactLine } = getShopDocumentLines();
-      const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
-        import("jspdf"),
-        import("jspdf-autotable"),
-      ]);
-
-      const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(14);
-      doc.text(`${settings.site_name} - ${label}`.replace(/৳/g, "Tk "), 40, 34);
-      doc.setFontSize(10);
-      let headerY = 50;
-      if (contactLine) {
-        doc.text(contactLine.replace(/৳/g, "Tk "), 40, headerY);
-        headerY += 14;
-      }
-      doc.text(`Range: ${formatDate(from)} to ${formatDate(to)} (${groupBy})`, 40, headerY);
-      headerY += 16;
-      doc.text(`Generated: ${formatDateTime(generatedAt)}`.replace(/৳/g, "Tk "), 40, headerY);
-
-      autoTable(doc, {
-        startY: headerY + 16,
-        head: [["Metric", "Value"]],
-        body: getSummaryItems(data).map((item) => [item.label, item.value.replace(/৳/g, "Tk ")]),
-        styles: { font: "helvetica", fontSize: 8.2, cellPadding: 4 },
-        headStyles: { fillColor: [15, 23, 42] },
-        theme: "grid",
-      });
-
-      let y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 240;
-
-      autoTable(doc, {
-        startY: y + 12,
-        head: [["Period", "Sell", "Sales Total", "Total Due", "Due Collected", "Total Expenses", "Gross Profit", "Net Profit"]],
-        body: data.trend.map((row) => [
-          formatSpecialPeriod(row.period, groupBy),
-          String(row.sale_count),
-          formatTaka(row.sales_total).replace(/৳/g, "Tk "),
-          formatTaka(row.due_total).replace(/৳/g, "Tk "),
-          formatTaka(row.due_collected).replace(/৳/g, "Tk "),
-          formatTaka(row.expense_total).replace(/৳/g, "Tk "),
-          formatTaka(row.gross_profit).replace(/৳/g, "Tk "),
-          formatTaka(row.net_profit).replace(/৳/g, "Tk "),
-        ]),
-        styles: { font: "helvetica", fontSize: 7.2, cellPadding: 3 },
-        headStyles: { fillColor: [30, 64, 175] },
-        theme: "grid",
-      });
-
-      y = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 80;
-
-      autoTable(doc, {
-        startY: y + 12,
-        head: [["Last Changed", "Product", "Entries", "Restocked", "Sold", "Adjusted", "Net Change"]],
-        body: data.stock_changes.map((row) => [
-          row.last_changed_at,
-          row.product_name,
-          String(row.entry_count),
-          String(row.restocked_units),
-          String(row.sold_units),
-          String(row.adjustment_units),
-          String(row.net_change_units),
-        ]),
-        styles: { font: "helvetica", fontSize: 7.2, cellPadding: 3 },
-        headStyles: { fillColor: [217, 119, 6] },
-        theme: "grid",
-      });
-
-      doc.save(`special-report-${key}-${from}-to-${to}.pdf`);
-      toast.success("Special PDF exported");
-    } catch {
-      toast.error("Failed to export special PDF");
+      await action(toDocument(data, label, generatedAt));
+    } catch (exportError) {
+      toast.error((exportError as Error).message);
     }
+  }
+
+  function handlePrint() {
+    void exportWith((report) => {
+      if (!printReport(report)) throw new Error("This browser cannot print the report");
+    });
+  }
+
+  function handleExportPdf() {
+    void exportWith(async (report) => {
+      if ((await exportReportPdf(report)) === "print") {
+        toast("This report has Bangla text. Choose “Save as PDF” in the print window", { duration: 8000 });
+      }
+    });
   }
 
   function handleExportExcel() {
-    if (!data || !from || !to) {
-      toast.error("Report not ready");
-      return;
-    }
-
-    try {
-      const { settings } = getShopDocumentLines();
-      const workbook = XLSX.utils.book_new();
-      const summarySheet = XLSX.utils.json_to_sheet(
-        [
-          { metric: "Shop Name", value: settings.site_name },
-          { metric: "Short Name", value: settings.short_name },
-          { metric: "Phone Number", value: settings.phone_number ?? "-" },
-          { metric: "Address", value: settings.address ?? "-" },
-          ...getSummaryItems(data).map((item) => ({ metric: item.label, value: item.value })),
-        ],
-      );
-      const trendSheet = XLSX.utils.json_to_sheet(
-        data.trend.map((row) => ({
-          period: formatSpecialPeriod(row.period, groupBy),
-          sell: row.sale_count,
-          sales_total: row.sales_total,
-          total_due: row.due_total,
-          due_collected: row.due_collected,
-          total_expenses: row.expense_total,
-          gross_profit: row.gross_profit,
-          net_profit: row.net_profit,
-        })),
-      );
-      const stockSheet = XLSX.utils.json_to_sheet(data.stock_changes);
-      const expenseSheet = XLSX.utils.json_to_sheet(data.expense_breakdown);
-      const dueSheet = XLSX.utils.json_to_sheet(data.top_due_customers);
-
-      XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
-      XLSX.utils.book_append_sheet(workbook, trendSheet, "Trend");
-      XLSX.utils.book_append_sheet(workbook, stockSheet, "Stock Changes");
-      XLSX.utils.book_append_sheet(workbook, expenseSheet, "Expense Breakdown");
-      XLSX.utils.book_append_sheet(workbook, dueSheet, "Top Due Customers");
-
-      XLSX.writeFile(workbook, `special-report-${key}-${from}-to-${to}.xlsx`);
-      toast.success("Special Excel exported");
-    } catch {
-      toast.error("Failed to export special Excel");
-    }
+    void exportWith(exportReportExcel);
   }
 
-  if (!isValidRange || !from || !to) {
+  if (!hasValidRange) {
     return (
       <Card className="p-6 text-sm text-red-600">
         Invalid report range. Please go back and open the special report again.
@@ -540,7 +326,7 @@ export default function SpecialPreviewPage() {
       </div>
 
       {isLoading ? <Card className="p-5 text-sm text-slate-500">Generating special report...</Card> : null}
-      {isError ? <Card className="p-5 text-sm text-red-600">Failed to load special report.</Card> : null}
+      {error ? <Card className="p-5 text-sm text-red-600">{error.message}</Card> : null}
 
       {data ? (
         <>
@@ -590,7 +376,7 @@ export default function SpecialPreviewPage() {
                   ) : (
                     trendPager.rows.map((row) => (
                       <tr key={row.period} className="border-t border-slate-100">
-                        <td className="px-3 py-2">{formatSpecialPeriod(row.period, groupBy)}</td>
+                        <td className="px-3 py-2">{formatPeriod(row.period, groupBy)}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{row.sale_count}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{formatTaka(row.sales_total)}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{formatTaka(row.due_total)}</td>

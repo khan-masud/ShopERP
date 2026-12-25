@@ -1,43 +1,56 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { contrastWithWhite } from "@/lib/color";
 import { logAudit } from "@/lib/server/audit";
+import { isValidTimeZone } from "@/lib/server/business-time";
 import { withTransaction } from "@/lib/server/db";
-import { ApiError } from "@/lib/server/errors";
-import { requireUserFromRequest } from "@/lib/server/require-user";
+import { readJson } from "@/lib/server/request";
+import { requireAdminFromRequest } from "@/lib/server/require-user";
 import { getSiteSettingsProfile } from "@/lib/server/site-settings";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+
+/** A picture uploaded here, or one on another https site. */
+const assetUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .nullable()
+  .refine(
+    (value) => !value || /^\/(?!\/)/.test(value) || /^https:\/\//i.test(value),
+    "Use an uploaded file or an https address",
+  );
+
+const colorSchema = z
+  .string()
+  .trim()
+  .regex(/^#[0-9a-f]{6}$/i, "Use a colour such as #2563eb")
+  .refine((value) => contrastWithWhite(value) >= 3, "Choose a darker colour, so white text on it can be read");
 
 const settingsSchema = z.object({
   site_name: z.string().trim().min(2).max(191),
   short_name: z.string().trim().min(2).max(100),
   tagline: z.string().trim().max(255).nullable(),
   currency_symbol: z.string().trim().min(1).max(10),
-  timezone: z.string().trim().min(2).max(60),
+  timezone: z.string().trim().max(60).refine(isValidTimeZone, "Use a time zone such as Asia/Dhaka"),
   date_format: z.enum(["DD-MM-YYYY", "MM-DD-YYYY", "YYYY-MM-DD"]),
-  logo_url: z.string().trim().max(500).nullable(),
-  favicon_url: z.string().trim().max(500).nullable(),
+  logo_url: assetUrlSchema,
+  favicon_url: assetUrlSchema,
   phone_number: z.string().trim().max(40).nullable(),
   address: z.string().trim().max(255).nullable(),
+  receipt_footer: z.string().trim().max(500).nullable().optional(),
+  primary_color: colorSchema.optional(),
+  accent_color: colorSchema.optional(),
+  low_stock_threshold: z.number().int().min(0).max(1_000_000).optional(),
+  vat_percent: z.number().min(0).max(100).optional(),
+  vat_mode: z.enum(["inclusive", "exclusive"]).optional(),
+  staff_max_discount_percent: z.number().min(0).max(100).optional(),
+  is_pos_rounding_enabled: z.boolean().optional(),
+  maintenance_mode: z.boolean().optional(),
 });
-
-function cleanOptionalText(value: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
-
-async function requireAdmin(request: NextRequest) {
-  const user = await requireUserFromRequest(request);
-
-  if (user.role !== "admin") {
-    throw new ApiError(403, "Forbidden");
-  }
-
-  return user;
-}
 
 export async function GET(request: NextRequest) {
   try {
-    await requireAdmin(request);
+    await requireAdminFromRequest(request);
 
     const settings = await getSiteSettingsProfile();
     return jsonOk({ settings });
@@ -48,62 +61,46 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const user = await requireAdmin(request);
+    const user = await requireAdminFromRequest(request);
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
+    const payload = await readJson(request, settingsSchema);
+    const current = await getSiteSettingsProfile();
 
-    const parsed = settingsSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid site settings payload");
-    }
-
-    const payload = parsed.data;
+    const values: Record<string, string | number | null> = {
+      site_name: payload.site_name,
+      short_name: payload.short_name,
+      tagline: payload.tagline || null,
+      timezone: payload.timezone,
+      currency_symbol: payload.currency_symbol,
+      date_format: payload.date_format,
+      support_phone: payload.phone_number || null,
+      address: payload.address || null,
+      logo_url: payload.logo_url || null,
+      favicon_url: payload.favicon_url || null,
+      receipt_footer:
+        payload.receipt_footer === undefined ? current.receipt_footer : payload.receipt_footer || null,
+      primary_color: payload.primary_color ?? current.primary_color,
+      accent_color: payload.accent_color ?? current.accent_color,
+      low_stock_threshold: payload.low_stock_threshold ?? current.low_stock_threshold,
+      vat_percent: payload.vat_percent ?? current.vat_percent,
+      vat_mode: payload.vat_mode ?? current.vat_mode,
+      staff_max_discount_percent:
+        payload.staff_max_discount_percent ?? current.staff_max_discount_percent,
+      is_pos_rounding_enabled: Number(
+        payload.is_pos_rounding_enabled ?? current.is_pos_rounding_enabled,
+      ),
+      maintenance_mode: Number(payload.maintenance_mode ?? current.maintenance_mode),
+    };
+    const columns = Object.keys(values);
 
     await withTransaction(async (conn) => {
       await conn.execute(
-        `INSERT INTO site_settings (
-          id,
-          site_name,
-          short_name,
-          tagline,
-          timezone,
-          currency_symbol,
-          date_format,
-          support_phone,
-          address,
-          logo_url,
-          favicon_url,
-          created_at,
-          updated_at
-        ) VALUES (
-          1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
-        )
-        ON DUPLICATE KEY UPDATE
-          site_name = VALUES(site_name),
-          short_name = VALUES(short_name),
-          tagline = VALUES(tagline),
-          timezone = VALUES(timezone),
-          currency_symbol = VALUES(currency_symbol),
-          date_format = VALUES(date_format),
-          support_phone = VALUES(support_phone),
-          address = VALUES(address),
-          logo_url = VALUES(logo_url),
-          favicon_url = VALUES(favicon_url),
-          updated_at = NOW()`,
-        [
-          payload.site_name,
-          payload.short_name,
-          cleanOptionalText(payload.tagline),
-          payload.timezone,
-          payload.currency_symbol,
-          payload.date_format,
-          cleanOptionalText(payload.phone_number),
-          cleanOptionalText(payload.address),
-          cleanOptionalText(payload.logo_url),
-          cleanOptionalText(payload.favicon_url),
-        ],
+        `INSERT INTO site_settings (id, ${columns.join(", ")}, created_at, updated_at)
+         VALUES (1, ${columns.map(() => "?").join(", ")}, NOW(), NOW())
+         ON DUPLICATE KEY UPDATE
+           ${columns.map((column) => `${column} = VALUES(${column})`).join(", ")},
+           updated_at = NOW()`,
+        Object.values(values),
       );
 
       await logAudit(

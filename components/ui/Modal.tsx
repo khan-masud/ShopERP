@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { clsx } from "clsx";
 import { X } from "lucide-react";
+import { useDialog } from "@/components/ui/useDialog";
 
 export type ModalProps = {
   isOpen: boolean;
@@ -32,23 +33,9 @@ export function Modal({
   maxWidth = "md",
   className,
 }: ModalProps) {
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isOpen) {
-        onClose();
-      }
-    }
-
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
-    }
-
-    return () => {
-      document.body.style.overflow = "";
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialog(dialogRef, isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -64,17 +51,20 @@ export function Modal({
       {/* Modal Container */}
       <div
         className={clsx(
-          "relative w-full rounded-2xl border border-slate-200/80 bg-white shadow-2xl transition-all duration-200 z-10 overflow-hidden",
+          "relative w-full rounded-2xl outline-none border border-slate-200/80 bg-white shadow-2xl transition-all duration-200 z-10 overflow-hidden",
           maxWidthStyles[maxWidth],
           className,
         )}
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        tabIndex={-1}
       >
         {title ? (
           <div className="flex items-start justify-between border-b border-slate-100 p-5 pb-4">
             <div>
-              <h3 className="text-base font-semibold tracking-tight text-slate-900">{title}</h3>
+              <h3 id={titleId} className="text-base font-semibold tracking-tight text-slate-900">{title}</h3>
               {description ? (
                 <p className="mt-0.5 text-xs text-slate-500">{description}</p>
               ) : null}

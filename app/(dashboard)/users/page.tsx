@@ -5,18 +5,11 @@ import { useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  KeyRound,
-  Lock,
-  Mail,
   Pencil,
-  Phone,
   Plus,
   Search,
   Trash2,
-  UserCheck,
   UserPlus,
-  Users,
-  UserX,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { Badge } from "@/components/ui/Badge";
@@ -85,7 +78,7 @@ export default function StaffUsersPage() {
   const [search, setSearch] = useState("");
   const [includeInactive, setIncludeInactive] = useState(true);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const pageSize = 25;
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -97,6 +90,7 @@ export default function StaffUsersPage() {
   const [editName, setEditName] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editPhone, setEditPhone] = useState("");
+  const [editPassword, setEditPassword] = useState("");
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["staff-users", search, includeInactive, page, pageSize],
@@ -166,6 +160,7 @@ export default function StaffUsersPage() {
       if (!editingUserId) throw new Error("No user selected for edit");
       if (!editName.trim()) throw new Error("Name is required");
       if (!editEmail.trim()) throw new Error("Email is required");
+      if (editPassword && editPassword.length < 8) throw new Error("Password must be at least 8 characters");
 
       const res = await fetch(`/api/users/${editingUserId}`, {
         method: "PUT",
@@ -174,6 +169,7 @@ export default function StaffUsersPage() {
           name: editName.trim(),
           email: editEmail.trim(),
           phone: editPhone.trim() || null,
+          ...(editPassword ? { password: editPassword } : {}),
         }),
       });
 
@@ -206,6 +202,7 @@ export default function StaffUsersPage() {
     setEditName(staffUser.name);
     setEditEmail(staffUser.email);
     setEditPhone(staffUser.phone ?? "");
+    setEditPassword("");
     setIsEditModalOpen(true);
   }
 
@@ -232,8 +229,9 @@ export default function StaffUsersPage() {
 
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-12">
           <div className="xl:col-span-3">
-            <label className="block text-xs font-medium text-slate-700">Full Name *</label>
+            <label htmlFor="users-full-name" className="block text-xs font-medium text-slate-700">Full Name *</label>
             <input
+              id="users-full-name"
               type="text"
               placeholder="e.g. Tanvir Ahmed"
               value={name}
@@ -243,8 +241,9 @@ export default function StaffUsersPage() {
           </div>
 
           <div className="xl:col-span-3">
-            <label className="block text-xs font-medium text-slate-700">Login Email *</label>
+            <label htmlFor="users-login-email" className="block text-xs font-medium text-slate-700">Login Email *</label>
             <input
+              id="users-login-email"
               type="email"
               placeholder="tanvir@shop.com"
               value={email}
@@ -254,8 +253,9 @@ export default function StaffUsersPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Phone</label>
+            <label htmlFor="users-phone" className="block text-xs font-medium text-slate-700">Phone</label>
             <input
+              id="users-phone"
               type="text"
               placeholder="+8801..."
               value={phone}
@@ -265,8 +265,9 @@ export default function StaffUsersPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Password *</label>
+            <label htmlFor="users-password" className="block text-xs font-medium text-slate-700">Password *</label>
             <input
+              id="users-password"
               type="password"
               placeholder="Min 8 characters"
               value={password}
@@ -281,7 +282,7 @@ export default function StaffUsersPage() {
               disabled={createMutation.isPending || !name || !email || !password}
               isLoading={createMutation.isPending}
               size="sm"
-              className="h-9 w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+              className="h-9 w-full bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
             >
               <Plus size={14} />
               Create Account
@@ -347,7 +348,7 @@ export default function StaffUsersPage() {
               ) : users.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="p-8 text-center text-slate-400">
-                    No staff accounts match your search.
+                    {isError ? "Could not load the staff. Try again." : "No staff accounts match your search."}
                   </td>
                 </tr>
               ) : (
@@ -358,7 +359,7 @@ export default function StaffUsersPage() {
                       <p className="text-[11px] text-slate-400">{user.email}</p>
                     </td>
                     <td className="p-3 font-mono text-slate-600">
-                      {user.phone || "&mdash;"}
+                      {user.phone || "-"}
                     </td>
                     <td className="p-3">
                       {user.is_active ? (
@@ -422,6 +423,7 @@ export default function StaffUsersPage() {
           <div className="flex items-center gap-1">
             <Button
               size="xs"
+              aria-label="Previous page"
               variant="secondary"
               onClick={() => setPage((p) => Math.max(p - 1, 1))}
               disabled={page <= 1}
@@ -433,6 +435,7 @@ export default function StaffUsersPage() {
             </span>
             <Button
               size="xs"
+              aria-label="Next page"
               variant="secondary"
               onClick={() => setPage((p) => Math.min(p + 1, pagination.total_pages))}
               disabled={page >= pagination.total_pages}
@@ -452,8 +455,9 @@ export default function StaffUsersPage() {
       >
         <div className="p-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">Full Name *</label>
+            <label htmlFor="users-full-name-2" className="block text-xs font-medium text-slate-700">Full Name *</label>
             <input
+              id="users-full-name-2"
               type="text"
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
@@ -462,8 +466,9 @@ export default function StaffUsersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Email Address *</label>
+            <label htmlFor="users-email-address" className="block text-xs font-medium text-slate-700">Email Address *</label>
             <input
+              id="users-email-address"
               type="email"
               value={editEmail}
               onChange={(e) => setEditEmail(e.target.value)}
@@ -472,13 +477,30 @@ export default function StaffUsersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Phone</label>
+            <label htmlFor="users-phone-2" className="block text-xs font-medium text-slate-700">Phone</label>
             <input
+              id="users-phone-2"
               type="text"
               value={editPhone}
               onChange={(e) => setEditPhone(e.target.value)}
               className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label htmlFor="users-new-password" className="block text-xs font-medium text-slate-700">New Password</label>
+            <input
+              id="users-new-password"
+              type="password"
+              autoComplete="new-password"
+              value={editPassword}
+              onChange={(e) => setEditPassword(e.target.value)}
+              placeholder="Leave empty to keep the current one"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-slate-500">
+              A new password signs this person out everywhere.
+            </p>
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -490,7 +512,7 @@ export default function StaffUsersPage() {
               disabled={editMutation.isPending}
               isLoading={editMutation.isPending}
               size="sm"
-              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+              className="bg-primary hover:bg-primary-hover text-white font-semibold"
             >
               Save Profile
             </Button>

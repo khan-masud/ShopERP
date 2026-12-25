@@ -1,8 +1,9 @@
+import { randomUUID } from "crypto";
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { logAudit } from "@/lib/server/audit";
-import { roundMoney } from "@/lib/server/crypto";
+import { roundMoney } from "@/lib/money";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import {
@@ -11,12 +12,16 @@ import {
   completeIdempotentRequest,
   readIdempotencyKey,
 } from "@/lib/server/idempotency";
+import { paymentMethodSchema, positiveMoneySchema, recordPayment } from "@/lib/server/payments";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
 const duePaymentSchema = z.object({
-  amount: z.number().positive("Amount must be greater than 0"),
+  amount: positiveMoneySchema,
+  method: paymentMethodSchema.default("cash"),
+  reference: z.string().trim().max(100).optional().nullable(),
   sale_id: z.number().int().positive().optional().nullable(),
   note: z.string().max(255).optional().nullable(),
 });
@@ -34,11 +39,6 @@ interface SaleDueRow extends RowDataPacket {
 
 function decodePhone(phoneParam: string) {
   return decodeURIComponent(phoneParam).trim();
-}
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
 }
 
 type AppliedSale = {
@@ -75,24 +75,10 @@ export async function POST(
       throw new ApiError(400, "Customer phone is required");
     }
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = duePaymentSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid due payment payload");
-    }
-
-    const payload = parsed.data;
+    const payload = await readJson(request, duePaymentSchema);
     const idempotencyKey = readIdempotencyKey(request);
     const idempotencyHash = idempotencyKey
-      ? buildIdempotencyHash({
-        phone,
-        amount: payload.amount,
-        sale_id: payload.sale_id ?? null,
-        note: payload.note ?? null,
-      })
+      ? buildIdempotencyHash({ phone, ...payload })
       : null;
 
     const result = await withTransaction<CustomerDuePaymentTxResult>(async (conn) => {
@@ -217,22 +203,39 @@ export async function POST(
 
       const note = cleanText(payload.note);
 
-      if (appliedSales.length === 0) {
+      const allocations: Array<{ sale_id: number | null; amount: number }> = [...appliedSales];
+      if (remaining > 0) {
+        // Due that is not tied to a sale, for example a balance carried over by hand.
+        allocations.push({ sale_id: null, amount: remaining });
+      }
+
+      for (const allocation of allocations) {
+        const paymentId = randomUUID();
         await conn.execute(
           `INSERT INTO due_payments (
-            id, sale_id, customer_id, amount, note, created_by, created_at
-          ) VALUES (UUID(), NULL, ?, ?, ?, ?, NOW())`,
-          [customer.id, paymentAmount, note, user.id],
+            id, sale_id, customer_id, amount, method, note, created_by, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+          [
+            paymentId,
+            allocation.sale_id,
+            customer.id,
+            allocation.amount,
+            payload.method,
+            note,
+            user.id,
+          ],
         );
-      } else {
-        for (const appliedSale of appliedSales) {
-          await conn.execute(
-            `INSERT INTO due_payments (
-              id, sale_id, customer_id, amount, note, created_by, created_at
-            ) VALUES (UUID(), ?, ?, ?, ?, ?, NOW())`,
-            [appliedSale.sale_id, customer.id, appliedSale.amount, note, user.id],
-          );
-        }
+
+        await recordPayment(conn, {
+          kind: "due",
+          sourceId: paymentId,
+          saleId: allocation.sale_id,
+          customerId: customer.id,
+          method: payload.method,
+          amount: allocation.amount,
+          reference: payload.reference,
+          userId: user.id,
+        });
       }
 
       await logAudit(

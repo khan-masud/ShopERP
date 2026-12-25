@@ -1,0 +1,70 @@
+/* The page borrows the red cloth cover and ruled pages of a Bangladeshi shop khata. */
+:root {
+  --cover: #a3161e;
+  --cover-deep: #7d0f16;
+  --stitch: #f3c9a5;
+  --page: #ffffff;
+  --rule: #c3d9e8;
+  --margin-line: #dc6a6a;
+  --ink: #16324a;
+  --ink-soft: #46617a;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--page);
+  font: 400 1.125rem/1.7 "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
+}
+h1, h2 { font-family: "Baloo Da 2", "Hind Siliguri", system-ui, sans-serif; line-height: 1.12; text-wrap: balance; margin: 0; }
+h1 { font-weight: 700; font-size: clamp(2.5rem, 6vw, 4.5rem); }
+h2 { font-weight: 700; font-size: clamp(1.8rem, 3.4vw, 2.6rem); margin-bottom: 1.25rem; }
+p { margin: 0 0 1rem; max-width: 66ch; }
+a { color: var(--cover); text-underline-offset: .2em; }
+a:focus-visible, summary:focus-visible, pre:focus-visible { outline: 3px solid #1b6ca8; outline-offset: 3px; }
+img { max-width: 100%; height: auto; display: block; }
+.wrap { width: min(72rem, 100% - 2.5rem); margin-inline: auto; }
+
+.cover { background: var(--cover); color: #fff; padding: 1.25rem 0 0; }
+.cover a { color: #fff; }
+.cover a:focus-visible { outline-color: #fff; }
+.bar { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: baseline; }
+.bar strong { font: 700 1.5rem/1 "Baloo Da 2", sans-serif; margin-right: auto; }
+.lead { padding: clamp(2.5rem, 7vw, 5rem) 0 clamp(2rem, 5vw, 3.5rem); }
+.lead p { font-size: 1.25rem; margin: 1.25rem 0 1.75rem; max-width: 60ch; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; }
+.cover a.button { background: #fff; color: var(--cover-deep); font-weight: 600; text-decoration: none; padding: .7rem 1.4rem; border-radius: .3rem; }
+.cover a.button:hover { background: #fbe9da; }
+/* The stitched spine sits where the cover meets the first page. */
+.spine { border-top: 3px dashed var(--stitch); background: linear-gradient(var(--cover) 55%, var(--page) 55%); }
+.spine figure { margin: 0; padding-top: 2rem; }
+.spine img { border: 6px solid #fff; border-radius: .4rem; box-shadow: 0 1rem 2.5rem rgb(70 8 12 / .28); }
+figcaption { font-size: .95rem; color: var(--ink-soft); padding-top: .75rem; }
+
+section { padding: clamp(2.5rem, 6vw, 4.5rem) 0 0; }
+.khata { width: 100%; border-collapse: collapse; border-top: 2px solid var(--ink); }
+.khata th, .khata td { text-align: left; vertical-align: top; padding: .8rem 1.25rem .8rem 0; border-bottom: 1px solid var(--rule); }
+.khata th { font-weight: 600; width: 34%; }
+.khata td { border-left: 2px solid var(--margin-line); padding-left: 1.25rem; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 2rem; }
+.shots figure { margin: 0; }
+.shots img { border: 1px solid var(--rule); }
+ol, ul { padding-left: 1.4rem; margin: 0 0 1rem; max-width: 70ch; }
+li { padding-block: .25rem; }
+pre { background: #0f2538; color: #eaf3fa; padding: 1.1rem 1.25rem; border-radius: .3rem; overflow-x: auto; font-size: .95rem; line-height: 1.6; max-width: 48rem; }
+details { border-bottom: 1px solid var(--rule); max-width: 52rem; }
+summary { cursor: pointer; font-weight: 600; font-size: 1.2rem; padding: .9rem 0; }
+details p { padding-bottom: .4rem; }
+footer { margin-top: clamp(3rem, 7vw, 5rem); background: var(--cover-deep); color: #fff; padding: 2rem 0; }
+footer a { color: #fff; }
+footer a:focus-visible { outline-color: #fff; }
+footer p { margin: 0; }
+
+@media (max-width: 40rem) {
+  body { font-size: 1.05rem; }
+  .khata th, .khata td { display: block; width: auto; padding-right: 0; }
+  .khata th { border-bottom: 0; padding-bottom: 0; }
+  .khata td { border-left: 0; padding-left: 0; padding-top: .2rem; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

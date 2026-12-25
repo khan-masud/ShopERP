@@ -1,51 +1,31 @@
+import { randomBytes, randomUUID } from "crypto";
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { DEFAULT_PRODUCT_CATEGORIES } from "@/lib/product-categories";
 import { logAudit } from "@/lib/server/audit";
-import { dbExecute, dbQuery } from "@/lib/server/db";
-import { ApiError } from "@/lib/server/errors";
-import { assertPermission } from "@/lib/server/permissions";
+import { addDays, businessToday } from "@/lib/server/business-time";
+import { dbQuery, withTransaction } from "@/lib/server/db";
+import { assertPermission, canViewCost } from "@/lib/server/permissions";
+import {
+  productFieldsSchema,
+  type ProductRow,
+  quantitySchema,
+  withoutCost,
+} from "@/lib/server/products";
+import { parsePositiveInt, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
+import { getShopTimeZone, getSiteSettingsProfile } from "@/lib/server/site-settings";
 
-const categories = [
-  "Food",
-  "Beverages",
-  "Cleaning",
-  "Personal Care",
-  "Snacks",
-  "Household",
-  "Other",
-] as const;
-
-const createProductSchema = z.object({
-  name: z.string().min(2).max(191),
-  category: z.enum(categories),
-  sku: z.string().max(100).optional(),
-  unit: z.string().max(30).default("pcs"),
-  buy_price: z.number().nonnegative(),
-  sell_price: z.number().positive(),
-  stock: z.number().int().nonnegative().default(0),
-  min_stock: z.number().int().nonnegative().default(10),
-  supplier: z.string().max(191).optional().nullable(),
-  expiry_date: z.string().optional().nullable(),
+const createProductSchema = productFieldsSchema.extend({
+  unit: z.string().trim().max(30).default("pcs"),
+  stock: quantitySchema.default(0),
+  min_stock: quantitySchema.optional(),
 });
 
-interface ProductRow extends RowDataPacket {
-  id: string;
-  name: string;
-  category: (typeof categories)[number];
-  sku: string;
-  unit: string;
-  buy_price: string;
-  sell_price: string;
-  stock: number;
-  min_stock: number;
-  supplier: string | null;
-  expiry_date: string | null;
-  is_active: number;
-  created_at: Date;
-  updated_at: Date;
+interface CategoryRow extends RowDataPacket {
+  category: string;
 }
 
 interface ProductSummaryRow extends RowDataPacket {
@@ -60,16 +40,6 @@ type QueryParam = string | number | boolean | Date | null;
 type ProductSort = "updated" | "top_selling";
 type ProductStockStatus = "all" | "low_stock" | "out_of_stock";
 type ProductExpiryStatus = "all" | "expiring_30d";
-
-function parsePositiveInt(value: string | null, fallback: number, max: number) {
-  const parsed = Number(value ?? fallback);
-
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-
-  return Math.min(Math.max(Math.floor(parsed), 1), max);
-}
 
 function parseProductSort(value: string | null): ProductSort {
   if (value === "top_selling") {
@@ -105,7 +75,7 @@ function generateSku(name: string) {
     .replace(/[^A-Z0-9]/g, "")
     .slice(0, 6)
     .padEnd(3, "X");
-  const suffix = Date.now().toString().slice(-6);
+  const suffix = randomBytes(4).toString("hex").toUpperCase();
   return `${base}-${suffix}`;
 }
 
@@ -129,9 +99,17 @@ export async function GET(request: NextRequest) {
       200,
     );
     const offset = (page - 1) * pageSize;
+    const today = businessToday(await getShopTimeZone());
+    const expiryWindow = [today, addDays(today, 30)];
 
     const conditions: string[] = [];
     const values: QueryParam[] = [];
+
+    const ids = searchParams.get("ids")?.split(",").filter(Boolean).slice(0, 200);
+    if (ids) {
+      conditions.push(ids.length ? `p.id IN (${ids.map(() => "?").join(", ")})` : "1 = 0");
+      values.push(...ids);
+    }
 
     if (!includeInactive) {
       conditions.push("p.is_active = 1");
@@ -149,16 +127,18 @@ export async function GET(request: NextRequest) {
 
     if (expiryStatus === "expiring_30d") {
       conditions.push(
-        "p.expiry_date IS NOT NULL AND p.expiry_date >= CURRENT_DATE() AND p.expiry_date <= DATE_ADD(CURRENT_DATE(), INTERVAL 30 DAY)",
+        "p.expiry_date BETWEEN ? AND ?",
       );
+      values.push(...expiryWindow);
     }
 
     if (query) {
       conditions.push("(p.name LIKE ? OR p.sku LIKE ?)");
-      values.push(`%${query}%`, `%${query}%`);
+      const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+      values.push(pattern, pattern);
     }
 
-    if (category && categories.includes(category as (typeof categories)[number])) {
+    if (category) {
       conditions.push("p.category = ?");
       values.push(category);
     }
@@ -181,7 +161,7 @@ export async function GET(request: NextRequest) {
         ? "ORDER BY COALESCE(ps.sold_quantity, 0) DESC, p.updated_at DESC"
         : "ORDER BY p.updated_at DESC";
 
-    const [products, summaryRows] = await Promise.all([
+    const [products, summaryRows, categoryRows, showCost] = await Promise.all([
       dbQuery<ProductRow[]>(
         `SELECT
            p.id,
@@ -211,19 +191,26 @@ export async function GET(request: NextRequest) {
            COUNT(*) AS total_count,
            COALESCE(SUM(CASE WHEN p.stock > 0 AND p.stock <= p.min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count,
            COALESCE(SUM(CASE WHEN p.stock <= 0 THEN 1 ELSE 0 END), 0) AS stock_out_count,
-           COALESCE(SUM(CASE WHEN p.expiry_date IS NOT NULL AND p.expiry_date >= CURRENT_DATE() AND p.expiry_date <= DATE_ADD(CURRENT_DATE(), INTERVAL 30 DAY) THEN 1 ELSE 0 END), 0) AS expiring_soon_count,
+           COALESCE(SUM(CASE WHEN p.expiry_date BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS expiring_soon_count,
            COALESCE(SUM(p.stock * p.buy_price), 0) AS total_product_value
          FROM products p
          ${where}`,
-        values,
+        [...expiryWindow, ...values],
       ),
+      dbQuery<CategoryRow[]>(
+        `SELECT DISTINCT category FROM products WHERE is_active = 1 ORDER BY category LIMIT 500`,
+      ),
+      canViewCost(user),
     ]);
 
     const totalCount = Number(summaryRows[0]?.total_count ?? 0);
     const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
     return jsonOk({
-      products,
+      products: showCost ? products : products.map(withoutCost),
+      categories: [
+        ...new Set([...DEFAULT_PRODUCT_CATEGORIES, ...categoryRows.map((row) => row.category)]),
+      ],
       pagination: {
         page,
         page_size: pageSize,
@@ -234,7 +221,7 @@ export async function GET(request: NextRequest) {
         low_stock_count: Number(summaryRows[0]?.low_stock_count ?? 0),
         stock_out_count: Number(summaryRows[0]?.stock_out_count ?? 0),
         expiring_soon_count: Number(summaryRows[0]?.expiring_soon_count ?? 0),
-        total_product_value: Number(summaryRows[0]?.total_product_value ?? 0),
+        total_product_value: showCost ? Number(summaryRows[0]?.total_product_value ?? 0) : null,
       },
     });
   } catch (error) {
@@ -247,62 +234,69 @@ export async function POST(request: NextRequest) {
     const user = await requireUserFromRequest(request);
     await assertPermission(user, "products", "add");
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
+    const payload = await readJson(request, createProductSchema);
+    const sku = payload.sku?.toUpperCase() || generateSku(payload.name);
+    const minStock = payload.min_stock ?? (await getSiteSettingsProfile()).low_stock_threshold;
+    const productId = randomUUID();
+
+    const product = await withTransaction(async (conn) => {
+      await conn.execute(
+        `INSERT INTO products (
+          id, name, category, sku, unit,
+          buy_price, sell_price, stock, min_stock,
+          supplier, expiry_date, is_active, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())`,
+        [
+          productId,
+          payload.name,
+          payload.category,
+          sku,
+          payload.unit || "pcs",
+          payload.buy_price,
+          payload.sell_price,
+          payload.stock,
+          minStock,
+          payload.supplier?.trim() || null,
+          payload.expiry_date || null,
+        ],
+      );
+
+      if (payload.stock > 0) {
+        await conn.execute(
+          `INSERT INTO stock_history (
+            id, product_id, product_name, change_type,
+            quantity_change, quantity_before, quantity_after,
+            note, created_by, created_at
+          ) VALUES (UUID(), ?, ?, 'restock', ?, 0, ?, 'Opening stock', ?, NOW())`,
+          [productId, payload.name, payload.stock, payload.stock, user.id],
+        );
+      }
+
+      await logAudit(
+        {
+          action: "Product Added",
+          tableName: "products",
+          recordId: productId,
+          detail: `Product ${payload.name} (${sku}) created with stock ${payload.stock}`,
+          userId: user.id,
+          userEmail: user.email,
+        },
+        request,
+        conn,
+      );
+
+      const [rows] = await conn.query<ProductRow[]>(
+        `SELECT id, name, category, sku, unit, buy_price, sell_price, stock, min_stock,
+                supplier, expiry_date, is_active, created_at, updated_at
+         FROM products
+         WHERE id = ?`,
+        [productId],
+      );
+
+      return rows[0];
     });
 
-    const parsed = createProductSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid product payload");
-    }
-
-    const payload = parsed.data;
-    const sku = payload.sku?.trim().toUpperCase() || generateSku(payload.name);
-
-    await dbExecute(
-      `INSERT INTO products (
-        id, name, category, sku, unit,
-        buy_price, sell_price, stock, min_stock,
-        supplier, expiry_date, is_active, created_at, updated_at
-      ) VALUES (
-        UUID(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW()
-      )`,
-      [
-        payload.name.trim(),
-        payload.category,
-        sku,
-        payload.unit,
-        payload.buy_price,
-        payload.sell_price,
-        payload.stock,
-        payload.min_stock,
-        payload.supplier?.trim() || null,
-        payload.expiry_date || null,
-      ],
-    );
-
-    const inserted = await dbQuery<ProductRow[]>(
-      `SELECT id, name, category, sku, unit, buy_price, sell_price, stock, min_stock,
-              supplier, expiry_date, is_active, created_at, updated_at
-       FROM products
-       WHERE sku = ?
-       LIMIT 1`,
-      [sku],
-    );
-
-    await logAudit(
-      {
-        action: "Product Added",
-        tableName: "products",
-        recordId: inserted[0]?.id ?? null,
-        detail: `Product ${payload.name.trim()} (${sku}) created`,
-        userId: user.id,
-        userEmail: user.email,
-      },
-      request,
-    );
-
-    return jsonOk({ product: inserted[0] }, 201);
+    return jsonOk({ product }, 201);
   } catch (error) {
     if (typeof error === "object" && error && "code" in error && error.code === "ER_DUP_ENTRY") {
       return jsonError("SKU already exists", 409);

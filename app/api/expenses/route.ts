@@ -1,17 +1,17 @@
 import { randomUUID } from "crypto";
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
-import { z } from "zod";
 import { logAudit } from "@/lib/server/audit";
-import { roundMoney } from "@/lib/server/crypto";
+import { roundMoney } from "@/lib/money";
+import { businessToday, isValidDateKey } from "@/lib/server/business-time";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
+import { EXPENSE_CATEGORIES, type ExpenseCategory, expenseSchema } from "@/lib/server/expenses";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
-
-const expenseCategories = ["Rent", "Electricity", "Salary", "Purchase", "Transport", "Other"] as const;
-type ExpenseCategory = (typeof expenseCategories)[number];
+import { getShopTimeZone } from "@/lib/server/site-settings";
 
 type QueryParam = string | number | boolean | Date | null;
 
@@ -47,37 +47,6 @@ interface CategorySummaryRow extends RowDataPacket {
   total_amount: string;
 }
 
-const createExpenseSchema = z.object({
-  title: z.string().min(2).max(191),
-  amount: z.number().positive("Amount must be greater than 0"),
-  category: z.enum(expenseCategories),
-  note: z.string().max(255).optional().nullable(),
-  expense_date: z.string(),
-});
-
-function isValidDateInput(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false;
-  }
-
-  const [yearText, monthText, dayText] = value.split("-");
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const candidate = new Date(Date.UTC(year, month - 1, day));
-
-  return (
-    candidate.getUTCFullYear() === year
-    && candidate.getUTCMonth() + 1 === month
-    && candidate.getUTCDate() === day
-  );
-}
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
-
 export async function GET(request: NextRequest) {
   try {
     const user = await requireUserFromRequest(request);
@@ -94,11 +63,11 @@ export async function GET(request: NextRequest) {
       ? Math.min(Math.max(Math.floor(parsedLimit), 1), 500)
       : 200;
 
-    if (fromDate && !isValidDateInput(fromDate)) {
+    if (fromDate && !isValidDateKey(fromDate)) {
       throw new ApiError(400, "Invalid from date. Use YYYY-MM-DD");
     }
 
-    if (toDate && !isValidDateInput(toDate)) {
+    if (toDate && !isValidDateKey(toDate)) {
       throw new ApiError(400, "Invalid to date. Use YYYY-MM-DD");
     }
 
@@ -106,7 +75,7 @@ export async function GET(request: NextRequest) {
       throw new ApiError(400, "From date cannot be later than to date");
     }
 
-    if (categoryParam && !expenseCategories.includes(categoryParam as ExpenseCategory)) {
+    if (categoryParam && !EXPENSE_CATEGORIES.includes(categoryParam as ExpenseCategory)) {
       throw new ApiError(400, "Invalid expense category filter");
     }
 
@@ -133,6 +102,8 @@ export async function GET(request: NextRequest) {
       values.push(toDate);
     }
 
+    const today = businessToday(await getShopTimeZone());
+    const currentMonth = [`${today.slice(0, 7)}-01`, today];
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
     const [
@@ -184,8 +155,8 @@ export async function GET(request: NextRequest) {
            COALESCE(SUM(e.amount), 0) AS total_amount
          FROM expenses e
          WHERE e.is_deleted = 0
-           AND YEAR(e.expense_date) = YEAR(CURDATE())
-           AND MONTH(e.expense_date) = MONTH(CURDATE())`,
+           AND e.expense_date BETWEEN ? AND LAST_DAY(?)`,
+        currentMonth,
       ),
       dbQuery<CurrentMonthCategoryRow[]>(
         `SELECT
@@ -193,11 +164,11 @@ export async function GET(request: NextRequest) {
            COALESCE(SUM(e.amount), 0) AS total_amount
          FROM expenses e
          WHERE e.is_deleted = 0
-           AND YEAR(e.expense_date) = YEAR(CURDATE())
-           AND MONTH(e.expense_date) = MONTH(CURDATE())
+           AND e.expense_date BETWEEN ? AND LAST_DAY(?)
          GROUP BY e.category
          ORDER BY total_amount DESC
          LIMIT 1`,
+        currentMonth,
       ),
     ]);
 
@@ -231,22 +202,8 @@ export async function POST(request: NextRequest) {
     const user = await requireUserFromRequest(request);
     await assertPermission(user, "expenses", "add");
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = createExpenseSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid expense payload");
-    }
-
-    const payload = parsed.data;
-    const expenseDate = payload.expense_date.trim();
-
-    if (!isValidDateInput(expenseDate)) {
-      throw new ApiError(422, "Invalid expense date. Use YYYY-MM-DD");
-    }
-
+    const payload = await readJson(request, expenseSchema);
+    const expenseDate = payload.expense_date;
     const expenseId = randomUUID();
 
     const createdExpense = await withTransaction(async (conn) => {

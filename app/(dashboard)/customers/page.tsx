@@ -12,7 +12,6 @@ import {
   Receipt,
   Search,
   User,
-  UserPlus,
   Users,
 } from "lucide-react";
 import toast from "react-hot-toast";
@@ -21,7 +20,10 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { StatCard } from "@/components/ui/StatCard";
-import { formatDateTime, formatTaka } from "@/lib/utils";
+import { PaymentMethodSelect } from "@/components/common/PaymentMethodSelect";
+import { createIdempotencyKeys } from "@/lib/idempotency-key";
+import { paymentMethodLabel, type PaymentMethod } from "@/lib/payment-methods";
+import { formatDateTime, formatTaka, getRuntimeSiteSettings } from "@/lib/utils";
 
 type CustomerListItem = {
   id: string;
@@ -49,6 +51,7 @@ type SaleHistoryItem = {
 
 type DuePaymentItem = {
   id: string;
+  method: string;
   sale_id: number | null;
   amount: string;
   note: string | null;
@@ -130,6 +133,7 @@ type UpdateCustomerPayload = {
   name: string | null;
   address: string | null;
   note: string | null;
+  type: CreateCustomerForm["type"];
 };
 
 type CreateCustomerPayload = {
@@ -203,32 +207,38 @@ async function fetchAuthMe() {
   return payload.data;
 }
 
-function generateIdempotencyKey(prefix: string) {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
 export default function CustomersPage() {
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const pageSize = 25;
   const [selectedPhone, setSelectedPhone] = useState("");
   const [amount, setAmount] = useState("");
   const [saleId, setSaleId] = useState("");
   const [note, setNote] = useState("");
+  const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [reference, setReference] = useState("");
+  const [requestKeys] = useState(() => createIdempotencyKeys("customer-due"));
+
+  /** What was typed for one customer must never be collected from another. */
+  function selectCustomer(phone: string) {
+    setSelectedPhone(phone);
+    setAmount("");
+    setSaleId("");
+    setNote("");
+    setReference("");
+  }
 
   // Edit Customer Modal State
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [editFormData, setEditFormData] = useState({
+  const [editFormData, setEditFormData] = useState<CreateCustomerForm>({
     phone: "",
     name: "",
     address: "",
     note: "",
+    type: "Regular",
   });
 
   // Create Customer Modal State
@@ -290,17 +300,20 @@ export default function CustomersPage() {
       const parsedAmount = Number(amount);
       if (!parsedAmount || parsedAmount <= 0) throw new Error("Enter a valid payment amount");
 
+      const body = JSON.stringify({
+        amount: parsedAmount,
+        sale_id: saleId ? Number(saleId) : null,
+        method,
+        reference: reference.trim() || null,
+        note: note.trim() || null,
+      });
       const res = await fetch(`/api/customers/phone/${encodeURIComponent(activePhone)}/due-payment`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": generateIdempotencyKey("customer-due"),
+          "Idempotency-Key": requestKeys.keyFor(`${activePhone}:${body}`),
         },
-        body: JSON.stringify({
-          amount: parsedAmount,
-          sale_id: saleId ? Number(saleId) : null,
-          note: note.trim() || null,
-        }),
+        body,
       });
 
       const payload = (await res.json()) as ApiSuccess<unknown> | ApiErrorPayload;
@@ -310,9 +323,11 @@ export default function CustomersPage() {
     },
     onSuccess: async () => {
       toast.success("Due payment collected successfully");
+      requestKeys.clear();
       setAmount("");
       setSaleId("");
       setNote("");
+      setReference("");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["customers"] }),
         queryClient.invalidateQueries({ queryKey: ["customer-history", activePhone] }),
@@ -332,6 +347,7 @@ export default function CustomersPage() {
         name: editFormData.name.trim() || null,
         address: editFormData.address.trim() || null,
         note: editFormData.note.trim() || null,
+        type: editFormData.type,
       });
     },
     onSuccess: async (data) => {
@@ -385,6 +401,7 @@ export default function CustomersPage() {
       name: history.customer.name ?? "",
       address: history.customer.address ?? "",
       note: history.customer.note ?? "",
+      type: history.customer.type,
     });
     setIsEditModalOpen(true);
   }
@@ -407,12 +424,13 @@ export default function CustomersPage() {
           icon={<User size={15} />}
           hint="Active regular shoppers"
         />
-        <div
+        <button
+          type="button"
           onClick={() => {
             setDueOnly((prev) => !prev);
             setPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Due Accounts"
@@ -421,7 +439,7 @@ export default function CustomersPage() {
             icon={<CreditCard size={15} />}
             hint={dueOnly ? "Filter active (Showing due)" : "Click to view due accounts"}
           />
-        </div>
+        </button>
         <StatCard
           title="30-Day Orders"
           value={String(customersStats.total_sell_30d)}
@@ -448,7 +466,7 @@ export default function CustomersPage() {
                   <Button
                     size="xs"
                     onClick={() => setIsCreateModalOpen(true)}
-                    className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 text-white font-medium shadow-xs"
+                    className="inline-flex items-center gap-1 bg-primary hover:bg-primary-hover text-white font-medium shadow-xs"
                   >
                     <Plus size={12} />
                     Add Customer
@@ -513,15 +531,15 @@ export default function CustomersPage() {
                       return (
                         <tr
                           key={c.id}
-                          onClick={() => setSelectedPhone(c.phone)}
+                          onClick={() => selectCustomer(c.phone)}
                           className={`cursor-pointer transition-colors ${
                             isSelected ? "bg-blue-50/70" : "hover:bg-slate-50/60"
                           }`}
                         >
                           <td className="p-3">
-                            <p className="font-semibold text-slate-900">
-                              {c.name || "Walk-in Customer"}
-                            </p>
+                            <button type="button" className="font-semibold text-slate-900 hover:underline">
+                              {c.name || "No name"}
+                            </button>
                             <p className="font-mono text-[11px] text-slate-500">{c.phone}</p>
                           </td>
                           <td className="p-3">
@@ -543,7 +561,7 @@ export default function CustomersPage() {
                                 {formatTaka(c.due)}
                               </span>
                             ) : (
-                              <span className="text-slate-400 tabular-nums">৳0.00</span>
+                              <span className="text-slate-400 tabular-nums">{formatTaka(0)}</span>
                             )}
                           </td>
                         </tr>
@@ -560,6 +578,7 @@ export default function CustomersPage() {
               <div className="flex items-center gap-1">
                 <Button
                   size="xs"
+                  aria-label="Previous page"
                   variant="secondary"
                   onClick={() => setPage((p) => Math.max(p - 1, 1))}
                   disabled={page <= 1}
@@ -571,6 +590,7 @@ export default function CustomersPage() {
                 </span>
                 <Button
                   size="xs"
+                  aria-label="Next page"
                   variant="secondary"
                   onClick={() => setPage((p) => Math.min(p + 1, customersPagination.total_pages))}
                   disabled={page >= customersPagination.total_pages}
@@ -596,7 +616,7 @@ export default function CustomersPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className="text-base font-bold text-slate-900">
-                        {history.customer.name || "Walk-in Customer"}
+                        {history.customer.name || "No name"}
                       </h3>
                       {history.customer.type === "VIP" ? (
                         <Badge variant="purple" size="sm">
@@ -686,8 +706,9 @@ export default function CustomersPage() {
 
                   <div className="mt-3 grid gap-3 sm:grid-cols-12">
                     <div className="sm:col-span-4">
-                      <label className="block text-xs font-medium text-slate-700">Amount (৳) *</label>
+                      <label htmlFor="customers-amount-currency-symbol" className="block text-xs font-medium text-slate-700">Amount ({getRuntimeSiteSettings().currency_symbol}) *</label>
                       <input
+                        id="customers-amount-currency-symbol"
                         type="number"
                         min="0.01"
                         step="0.01"
@@ -699,10 +720,11 @@ export default function CustomersPage() {
                     </div>
 
                     <div className="sm:col-span-5">
-                      <label className="block text-xs font-medium text-slate-700">
+                      <label htmlFor="customers-apply-to-sale" className="block text-xs font-medium text-slate-700">
                         Apply To Sale
                       </label>
                       <select
+                        id="customers-apply-to-sale"
                         value={saleId}
                         onChange={(e) => setSaleId(e.target.value)}
                         className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
@@ -714,6 +736,39 @@ export default function CustomersPage() {
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label htmlFor="customer-due-method" className="mb-1 block text-xs font-medium text-slate-700">
+                        Method
+                      </label>
+                      <PaymentMethodSelect id="customer-due-method" value={method} onChange={setMethod} />
+                    </div>
+
+                    <div className="sm:col-span-5">
+                      <label htmlFor="customers-note" className="block text-xs font-medium text-slate-700">Note</label>
+                      <input
+                        id="customers-note"
+                        type="text"
+                        maxLength={255}
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder="Optional"
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label htmlFor="customers-transaction-number" className="block text-xs font-medium text-slate-700">Transaction number</label>
+                      <input
+                        id="customers-transaction-number"
+                        type="text"
+                        maxLength={100}
+                        value={reference}
+                        onChange={(e) => setReference(e.target.value)}
+                        placeholder="Optional"
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                      />
                     </div>
 
                     <div className="sm:col-span-3 flex items-end">
@@ -775,7 +830,7 @@ export default function CustomersPage() {
                               {Number(sale.due) > 0 ? (
                                 <span className="text-rose-600">{formatTaka(sale.due)}</span>
                               ) : (
-                                <span className="text-slate-400">৳0.00</span>
+                                <span className="text-slate-400">{formatTaka(0)}</span>
                               )}
                             </td>
                             <td className="p-2.5 text-right text-slate-400 tabular-nums text-[11px]">
@@ -804,6 +859,7 @@ export default function CustomersPage() {
                         <tr>
                           <th className="p-2.5 text-left">Invoice Ref</th>
                           <th className="p-2.5 text-right">Amount Paid</th>
+                          <th className="p-2.5 text-left">Method</th>
                           <th className="p-2.5 text-left">Collected By</th>
                           <th className="p-2.5 text-right">Date</th>
                         </tr>
@@ -817,6 +873,7 @@ export default function CustomersPage() {
                             <td className="p-2.5 text-right font-bold text-emerald-600 tabular-nums">
                               +{formatTaka(p.amount)}
                             </td>
+                            <td className="p-2.5 text-slate-500">{paymentMethodLabel(p.method)}</td>
                             <td className="p-2.5 text-slate-500">{p.created_by_name || "Staff"}</td>
                             <td className="p-2.5 text-right text-slate-400 tabular-nums text-[11px]">
                               {formatDateTime(p.created_at)}
@@ -846,11 +903,12 @@ export default function CustomersPage() {
             e.preventDefault();
             updateCustomerMutation.mutate();
           }}
-          className="space-y-4"
+          className="space-y-4 p-5"
         >
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Phone Number *</label>
+            <label htmlFor="customers-phone-number" className="block text-xs font-semibold text-slate-700">Phone Number *</label>
             <input
+              id="customers-phone-number"
               type="text"
               required
               value={editFormData.phone}
@@ -861,8 +919,9 @@ export default function CustomersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Full Name</label>
+            <label htmlFor="customers-full-name" className="block text-xs font-semibold text-slate-700">Full Name</label>
             <input
+              id="customers-full-name"
               type="text"
               value={editFormData.name}
               onChange={(e) => setEditFormData((prev) => ({ ...prev, name: e.target.value }))}
@@ -872,8 +931,28 @@ export default function CustomersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Address</label>
+            <label htmlFor="customers-customer-type" className="block text-xs font-semibold text-slate-700">Customer Type</label>
+            <select
+              id="customers-customer-type"
+              value={editFormData.type}
+              onChange={(e) =>
+                setEditFormData((prev) => ({
+                  ...prev,
+                  type: e.target.value as "VIP" | "Regular" | "Wholesale",
+                }))
+              }
+              className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-700 focus:border-slate-900 focus:outline-none"
+            >
+              <option value="Regular">Regular Customer</option>
+              <option value="VIP">VIP Customer</option>
+              <option value="Wholesale">Wholesale Customer</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="customers-address" className="block text-xs font-semibold text-slate-700">Address</label>
             <input
+              id="customers-address"
               type="text"
               value={editFormData.address}
               onChange={(e) => setEditFormData((prev) => ({ ...prev, address: e.target.value }))}
@@ -883,8 +962,9 @@ export default function CustomersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Remarks / Customer Notes</label>
+            <label htmlFor="customers-remarks-customer-notes" className="block text-xs font-semibold text-slate-700">Remarks / Customer Notes</label>
             <textarea
+              id="customers-remarks-customer-notes"
               rows={3}
               value={editFormData.note}
               onChange={(e) => setEditFormData((prev) => ({ ...prev, note: e.target.value }))}
@@ -907,7 +987,7 @@ export default function CustomersPage() {
               size="sm"
               isLoading={updateCustomerMutation.isPending}
               disabled={updateCustomerMutation.isPending || !editFormData.phone.trim()}
-              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+              className="bg-primary hover:bg-primary-hover text-white font-semibold"
             >
               Save Changes
             </Button>
@@ -928,11 +1008,12 @@ export default function CustomersPage() {
             e.preventDefault();
             createCustomerMutation.mutate();
           }}
-          className="space-y-4"
+          className="space-y-4 p-5"
         >
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Phone Number *</label>
+            <label htmlFor="customers-phone-number-2" className="block text-xs font-semibold text-slate-700">Phone Number *</label>
             <input
+              id="customers-phone-number-2"
               type="text"
               required
               value={createFormData.phone}
@@ -943,8 +1024,9 @@ export default function CustomersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Full Name</label>
+            <label htmlFor="customers-full-name-2" className="block text-xs font-semibold text-slate-700">Full Name</label>
             <input
+              id="customers-full-name-2"
               type="text"
               value={createFormData.name}
               onChange={(e) => setCreateFormData((prev) => ({ ...prev, name: e.target.value }))}
@@ -954,8 +1036,9 @@ export default function CustomersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Customer Type</label>
+            <label htmlFor="customers-customer-type-2" className="block text-xs font-semibold text-slate-700">Customer Type</label>
             <select
+              id="customers-customer-type-2"
               value={createFormData.type}
               onChange={(e) =>
                 setCreateFormData((prev) => ({
@@ -972,8 +1055,9 @@ export default function CustomersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Address</label>
+            <label htmlFor="customers-address-2" className="block text-xs font-semibold text-slate-700">Address</label>
             <input
+              id="customers-address-2"
               type="text"
               value={createFormData.address}
               onChange={(e) => setCreateFormData((prev) => ({ ...prev, address: e.target.value }))}
@@ -983,8 +1067,9 @@ export default function CustomersPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Remarks / Note</label>
+            <label htmlFor="customers-remarks-note" className="block text-xs font-semibold text-slate-700">Remarks / Note</label>
             <textarea
+              id="customers-remarks-note"
               rows={3}
               value={createFormData.note}
               onChange={(e) => setCreateFormData((prev) => ({ ...prev, note: e.target.value }))}
@@ -1007,7 +1092,7 @@ export default function CustomersPage() {
               size="sm"
               isLoading={createCustomerMutation.isPending}
               disabled={createCustomerMutation.isPending || !createFormData.phone.trim()}
-              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+              className="bg-primary hover:bg-primary-hover text-white font-semibold"
             >
               Create Customer
             </Button>

@@ -6,8 +6,8 @@
   --erp-sidebar: #090d16;
   --erp-card: #ffffff;
   --erp-border: #e2e8f0;
-  --erp-accent: #2563eb;
-  --erp-accent-hover: #1d4ed8;
+  --erp-primary: var(--shop-primary, #0f172a);
+  --erp-accent: var(--shop-accent, #2563eb);
 }
 
 @theme inline {
@@ -17,6 +17,12 @@
   --color-card: var(--erp-card);
   --color-border: var(--erp-border);
   --color-accent: var(--erp-accent);
+  --color-primary: var(--erp-primary);
+  --color-primary-hover: color-mix(in oklab, var(--erp-primary) 88%, white);
+  /* The strong blues are the shop's accent colour. */
+  --color-blue-500: color-mix(in oklab, var(--erp-accent) 85%, white);
+  --color-blue-600: var(--erp-accent);
+  --color-blue-700: color-mix(in oklab, var(--erp-accent) 85%, black);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }

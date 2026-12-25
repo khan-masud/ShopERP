@@ -164,3 +164,34 @@ export async function assertPermission(
     throw new ApiError(403, `Permission denied for ${moduleKey}:${action}`);
   }
 }
+
+export async function hasPermission(
+  user: SessionUser,
+  moduleKey: ModuleKey,
+  action: PermissionAction,
+) {
+  try {
+    await assertPermission(user, moduleKey, action);
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      return false;
+    }
+
+    throw error;
+  }
+}
+
+/** The analytics page is built from the report endpoints, so either permission opens them. */
+export async function assertCanViewReports(user: SessionUser) {
+  if (!(await hasPermission(user, "analytics", "view"))) {
+    await assertPermission(user, "reports", "view");
+  }
+}
+
+/** Buying prices show the shop's margin, so only people who manage it can see them. */
+export async function canViewCost(user: SessionUser) {
+  return (
+    (await hasPermission(user, "reports", "view")) || (await hasPermission(user, "products", "edit"))
+  );
+}

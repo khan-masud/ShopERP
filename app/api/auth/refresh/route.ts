@@ -1,4 +1,4 @@
-import type { RowDataPacket } from "mysql2/promise";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import {
   clearAuthCookies,
@@ -13,6 +13,7 @@ import { REFRESH_COOKIE_NAME } from "@/lib/server/constants";
 import { sha256 } from "@/lib/server/crypto";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
+import { endSession } from "@/lib/server/sessions";
 import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
 
 interface RefreshTokenRow extends RowDataPacket {
@@ -28,6 +29,17 @@ interface UserRow extends RowDataPacket {
   name: string;
   email: string;
   role: "admin" | "staff";
+}
+
+const ROTATION_GRACE_MS = 60_000;
+
+async function hasReplacementToken(conn: PoolConnection, sessionId: number) {
+  const [rows] = await conn.query<RowDataPacket[]>(
+    `SELECT 1 FROM user_refresh_tokens WHERE session_id = ? AND revoked_at IS NULL LIMIT 1`,
+    [sessionId],
+  );
+
+  return rows.length > 0;
 }
 
 export async function POST(request: NextRequest) {
@@ -66,7 +78,33 @@ export async function POST(request: NextRequest) {
       }
 
       if (tokenRow.revoked_at) {
-        throw new ApiError(401, "Refresh token revoked");
+        const isActiveSession = tokenRow.session_id
+          ? await hasReplacementToken(conn, tokenRow.session_id)
+          : false;
+        const age = Date.now() - new Date(tokenRow.revoked_at).getTime();
+
+        if (isActiveSession && age < ROTATION_GRACE_MS) {
+          // Another tab refreshed at the same moment and the browser already has its cookies.
+          return null;
+        }
+
+        // An old token that comes back later was copied. End the session it belongs to.
+        if (isActiveSession && tokenRow.session_id) {
+          await endSession(conn, tokenRow.session_id);
+          await logAudit(
+            {
+              action: "Session Ended",
+              tableName: "login_history",
+              recordId: String(tokenRow.session_id),
+              detail: "An already used refresh token was sent again, so the session was ended",
+              userId: tokenRow.user_id,
+            },
+            request,
+            conn,
+          );
+        }
+
+        return "revoked" as const;
       }
 
       if (new Date(tokenRow.expires_at).getTime() <= Date.now()) {
@@ -136,6 +174,14 @@ export async function POST(request: NextRequest) {
         newRefreshToken,
       };
     });
+
+    if (sessionResult === "revoked") {
+      throw new ApiError(401, "Refresh token revoked");
+    }
+
+    if (!sessionResult) {
+      return jsonOk({ refreshed: false });
+    }
 
     const response = jsonOk({
       user: {

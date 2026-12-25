@@ -4,11 +4,8 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
-  Calendar,
   ChevronLeft,
   ChevronRight,
-  Database,
-  Filter,
   RotateCcw,
   Search,
   ShieldAlert,
@@ -125,7 +122,7 @@ export default function AuditPage() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const pageSize = 25;
 
   const fromDateApi = toApiDateInput(fromDate);
   const toDateApi = toApiDateInput(toDate);
@@ -149,7 +146,6 @@ export default function AuditPage() {
   const totalCount = data?.total_count ?? 0;
   const totalPages = data?.total_pages ?? 1;
   const activePage = data?.page ?? page;
-  const activePageSize = data?.page_size ?? pageSize;
 
   const uniqueUsers = useMemo(
     () => new Set(logs.map((item) => item.user_email || "").filter(Boolean)).size,
@@ -213,8 +209,9 @@ export default function AuditPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Action Type</label>
+            <label htmlFor="audit-action-type" className="block text-xs font-medium text-slate-700">Action Type</label>
             <select
+              id="audit-action-type"
               value={action}
               onChange={(e) => {
                 setAction(e.target.value);
@@ -232,8 +229,9 @@ export default function AuditPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Target Table</label>
+            <label htmlFor="audit-target-table" className="block text-xs font-medium text-slate-700">Target Table</label>
             <select
+              id="audit-target-table"
               value={table}
               onChange={(e) => {
                 setTable(e.target.value);
@@ -251,8 +249,9 @@ export default function AuditPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">Actor</label>
+            <label htmlFor="audit-actor" className="block text-xs font-medium text-slate-700">Actor</label>
             <select
+              id="audit-actor"
               value={userName}
               onChange={(e) => {
                 setUserName(e.target.value);
@@ -372,6 +371,7 @@ export default function AuditPage() {
           <div className="flex items-center gap-1">
             <Button
               size="xs"
+              aria-label="Previous page"
               variant="secondary"
               onClick={() => setPage((p) => Math.max(p - 1, 1))}
               disabled={activePage <= 1}
@@ -383,6 +383,7 @@ export default function AuditPage() {
             </span>
             <Button
               size="xs"
+              aria-label="Next page"
               variant="secondary"
               onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
               disabled={activePage >= totalPages}

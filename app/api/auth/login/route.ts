@@ -9,14 +9,16 @@ import {
   verifyPassword,
 } from "@/lib/server/auth";
 import { logAudit } from "@/lib/server/audit";
+import { getClientIp } from "@/lib/server/client-ip";
 import { sha256 } from "@/lib/server/crypto";
 import { dbExecute, dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
+import { clearLoginAttempts, registerLoginAttempt } from "@/lib/server/login-limit";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
 const loginSchema = z.object({
-  email: z.string().email().max(191),
-  password: z.string().min(8).max(100),
+  email: z.string().trim().email().max(191),
+  password: z.string().min(1).max(100),
 });
 
 interface UserRow extends RowDataPacket {
@@ -27,21 +29,8 @@ interface UserRow extends RowDataPacket {
   password_hash: string;
 }
 
-interface LoginAttemptRow extends RowDataPacket {
-  attempt_count: number;
-  first_attempt_at: Date;
-  blocked_until: Date | null;
-}
-
+// Checked when the account does not exist, so both cases take the same time.
 const DUMMY_PASSWORD_HASH = "$2b$10$7EqJtq98hPqEX7fNZaFWoO5M6lNQ2YsmY6hS48fM9vDOMkMt2rtIu";
-const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_ATTEMPT_LIMIT = 5;
-const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
-
-function getLoginRateLimitError() {
-  return new ApiError(429, "Too many failed login attempts. Try again in 15 minutes");
-}
-
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => {
@@ -54,26 +43,10 @@ export async function POST(request: NextRequest) {
     }
 
     const email = parsed.data.email.toLowerCase().trim();
-    const ipAddress =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      request.headers.get("x-real-ip") ??
-      null;
-    const ipBucket = ipAddress ?? "";
+    const ipAddress = getClientIp(request);
     const userAgent = request.headers.get("user-agent") ?? null;
 
-    const attemptRows = await dbQuery<LoginAttemptRow[]>(
-      `SELECT attempt_count, first_attempt_at, blocked_until
-       FROM auth_login_attempts
-       WHERE email = ? AND ip_address = ?
-       LIMIT 1`,
-      [email, ipBucket],
-    );
-
-    const attempt = attemptRows[0];
-
-    if (attempt?.blocked_until && new Date(attempt.blocked_until).getTime() > Date.now()) {
-      throw getLoginRateLimitError();
-    }
+    await registerLoginAttempt(email, ipAddress);
 
     const users = await dbQuery<UserRow[]>(
       `SELECT id, name, email, role, password_hash
@@ -90,45 +63,10 @@ export async function POST(request: NextRequest) {
     );
 
     if (!user || !passwordMatch) {
-      const now = Date.now();
-      const hasRollingWindow =
-        !!attempt &&
-        now - new Date(attempt.first_attempt_at).getTime() <= LOGIN_ATTEMPT_WINDOW_MS;
-
-      const currentAttempts = hasRollingWindow ? Number(attempt?.attempt_count ?? 0) : 0;
-      const nextAttemptCount = currentAttempts + 1;
-      const firstAttemptAt = hasRollingWindow
-        ? new Date(attempt?.first_attempt_at ?? now)
-        : new Date(now);
-
-      const blockedUntil =
-        nextAttemptCount >= LOGIN_ATTEMPT_LIMIT
-          ? new Date(now + LOGIN_LOCKOUT_MS)
-          : null;
-
-      await dbExecute(
-        `INSERT INTO auth_login_attempts (
-          email, ip_address, attempt_count, first_attempt_at, blocked_until, updated_at
-        ) VALUES (?, ?, ?, ?, ?, NOW())
-        ON DUPLICATE KEY UPDATE
-          attempt_count = VALUES(attempt_count),
-          first_attempt_at = VALUES(first_attempt_at),
-          blocked_until = VALUES(blocked_until),
-          updated_at = NOW()`,
-        [email, ipBucket, nextAttemptCount, firstAttemptAt, blockedUntil],
-      );
-
-      if (blockedUntil) {
-        throw getLoginRateLimitError();
-      }
-
       throw new ApiError(401, "Invalid email or password");
     }
 
-    await dbExecute(
-      `DELETE FROM auth_login_attempts WHERE email = ? AND ip_address = ?`,
-      [email, ipBucket],
-    );
+    await clearLoginAttempts(email, ipAddress);
 
     const authResult = await withTransaction(async (conn) => {
       const [historyResult] = await conn.execute<ResultSetHeader>(
@@ -179,6 +117,9 @@ export async function POST(request: NextRequest) {
 
       return { accessToken, refreshToken };
     });
+
+    // Keys only matter while a request may be repeated, so a sign-in is a good time to tidy up.
+    await dbExecute(`DELETE FROM idempotency_keys WHERE expires_at < NOW() LIMIT 1000`);
 
     const response = jsonOk({
       user: {

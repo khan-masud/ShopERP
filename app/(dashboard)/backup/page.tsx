@@ -5,7 +5,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Archive,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -25,6 +24,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { openWithReload } from "@/lib/full-reload";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -81,6 +81,7 @@ export default function BackupPage() {
 
   const [search, setSearch] = useState("");
   const [snapshotNameInput, setSnapshotNameInput] = useState("");
+  const [exportPassword, setExportPassword] = useState("");
   const [isDownloadingFull, setIsDownloadingFull] = useState(false);
 
   // Restore Modal State
@@ -109,7 +110,7 @@ export default function BackupPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const snapshots = data?.snapshots ?? [];
+  const snapshots = useMemo(() => data?.snapshots ?? [], [data]);
 
   const filteredSnapshots = useMemo(() => {
     if (!search.trim()) return snapshots;
@@ -197,13 +198,14 @@ export default function BackupPage() {
       return payload.data;
     },
     onSuccess: (data) => {
-      toast.success(`Database restored! (${data.totalRecordsRestored} records imported)`);
+      toast.success(`Database restored (${data.totalRecordsRestored} records). Sign in again to continue.`);
       setRestoreModalOpen(false);
       setRestoreTarget(null);
       setUploadedBackup(null);
       setConfirmText("");
       setDecryptPassword("");
-      void queryClient.invalidateQueries();
+      queryClient.clear();
+      openWithReload("/login");
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -232,8 +234,15 @@ export default function BackupPage() {
   async function handleDownloadFullBackup() {
     try {
       setIsDownloadingFull(true);
-      const res = await fetch("/api/backup/export");
-      if (!res.ok) throw new Error("Failed to generate backup export");
+      const res = await fetch("/api/backup/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: exportPassword || undefined }),
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(payload?.message ?? "Failed to download backup");
+      }
 
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -246,9 +255,10 @@ export default function BackupPage() {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
 
-      toast.success("AES-256-GCM encrypted backup downloaded");
-    } catch {
-      toast.error("Failed to download backup");
+      setExportPassword("");
+      toast.success("Encrypted backup downloaded");
+    } catch (error) {
+      toast.error((error as Error).message);
     } finally {
       setIsDownloadingFull(false);
     }
@@ -376,15 +386,24 @@ export default function BackupPage() {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Secure authenticated archive export for safe offsite storage
+                  Set a password to be able to open the file on another server
                 </p>
               </div>
+              <input
+                type="password"
+                autoComplete="new-password"
+                aria-label="Backup password (optional)"
+                placeholder="Password (optional)"
+                value={exportPassword}
+                onChange={(e) => setExportPassword(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200/90 bg-white px-2.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none sm:w-40"
+              />
               <Button
                 onClick={handleDownloadFullBackup}
                 disabled={isDownloadingFull}
                 isLoading={isDownloadingFull}
                 size="sm"
-                className="bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs shrink-0"
+                className="bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs shrink-0"
               >
                 <Download size={13} />
                 Download Backup
@@ -489,7 +508,7 @@ export default function BackupPage() {
                       <Lock size={10} className="mr-1" /> Encrypted
                     </Badge>
                   )}
-                  <Badge variant="blue" size="sm">{uploadedBackup.tablesCount ?? 17} Tables</Badge>
+                  <Badge variant="blue" size="sm">{uploadedBackup.tablesCount ?? 0} Tables</Badge>
                 </div>
               </div>
 
@@ -613,10 +632,15 @@ export default function BackupPage() {
                     </td>
                     <td className="p-3 text-slate-600">
                       <div className="flex items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full">
-                          <Lock size={10} className="text-emerald-600" /> AES-256-GCM
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-mono">SHA-256</span>
+                        {s.isEncrypted ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full">
+                            <Lock size={10} className="text-emerald-600" /> AES-256-GCM
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-200/70 px-2 py-0.5 rounded-full">
+                            Not encrypted
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="p-3 font-mono text-slate-700 whitespace-nowrap tabular-nums">
@@ -684,6 +708,7 @@ export default function BackupPage() {
             <div className="flex items-center gap-1">
               <Button
                 size="xs"
+                aria-label="Previous page"
                 variant="secondary"
                 onClick={() => setPage((p) => Math.max(p - 1, 1))}
                 disabled={currentPage <= 1}
@@ -695,6 +720,7 @@ export default function BackupPage() {
               </span>
               <Button
                 size="xs"
+                aria-label="Next page"
                 variant="secondary"
                 onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
                 disabled={currentPage >= totalPages}
@@ -730,7 +756,7 @@ export default function BackupPage() {
                   Critical: Irreversible Database Overwrite
                 </p>
                 <p className="text-slate-600 leading-relaxed">
-                  Executing this operation will truncate and replace current database tables with data from the selected archive.
+                  Executing this operation replaces all current data with the data from the selected backup. Sales made after that backup are removed, and everyone is signed out.
                 </p>
               </div>
             </div>
@@ -767,11 +793,12 @@ export default function BackupPage() {
             {((restoreTarget.type === "snapshot" && restoreTarget.snapshot.isPasswordProtected) ||
               (restoreTarget.type === "file" && restoreTarget.data.isPasswordProtected)) && (
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700 flex items-center gap-1">
+                <label htmlFor="backup-decryption-password" className="block text-xs font-medium text-slate-700 flex items-center gap-1">
                   <KeyRound size={13} className="text-slate-500" />
                   Decryption Password:
                 </label>
                 <input
+                  id="backup-decryption-password"
                   type="password"
                   placeholder="Enter backup password"
                   value={decryptPassword}

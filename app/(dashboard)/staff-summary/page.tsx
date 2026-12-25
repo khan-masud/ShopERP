@@ -3,15 +3,12 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Calendar,
   ChevronLeft,
   ChevronRight,
   CreditCard,
-  RotateCcw,
   Search,
   ShoppingBag,
   TrendingUp,
-  UserCheck,
   Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -100,7 +97,7 @@ export default function StaffSummaryPage() {
   const [range, setRange] = useState<RangeFilter>("month");
   const [includeInactive, setIncludeInactive] = useState(true);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const pageSize = 25;
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["staff-summary", search, range, includeInactive, page, pageSize],
@@ -307,6 +304,7 @@ export default function StaffSummaryPage() {
           <div className="flex items-center gap-1">
             <Button
               size="xs"
+              aria-label="Previous page"
               variant="secondary"
               onClick={() => setPage((p) => Math.max(p - 1, 1))}
               disabled={page <= 1}
@@ -318,6 +316,7 @@ export default function StaffSummaryPage() {
             </span>
             <Button
               size="xs"
+              aria-label="Next page"
               variant="secondary"
               onClick={() => setPage((p) => Math.min(p + 1, pagination.total_pages))}
               disabled={page >= pagination.total_pages}

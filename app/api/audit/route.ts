@@ -1,10 +1,11 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
-import { ApiError } from "@/lib/server/errors";
 import { dbQuery } from "@/lib/server/db";
 import { assertPermission } from "@/lib/server/permissions";
+import { dayFilter, parsePositiveInt } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
+import { getShopTimeZone } from "@/lib/server/site-settings";
 
 type QueryParam = string | number | boolean | Date | null;
 
@@ -28,35 +29,6 @@ interface DistinctValueRow extends RowDataPacket {
   value: string | null;
 }
 
-function parsePositiveInt(value: string | null, fallback: number, max: number) {
-  const parsed = Number(value ?? fallback);
-
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-
-  return Math.min(Math.max(Math.floor(parsed), 1), max);
-}
-
-function isValidDateInput(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false;
-  }
-
-  const [yearText, monthText, dayText] = value.split("-");
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-
-  const candidate = new Date(Date.UTC(year, month - 1, day));
-
-  return (
-    candidate.getUTCFullYear() === year
-    && candidate.getUTCMonth() + 1 === month
-    && candidate.getUTCDate() === day
-  );
-}
-
 export async function GET(request: NextRequest) {
   try {
     const user = await requireUserFromRequest(request);
@@ -68,8 +40,7 @@ export async function GET(request: NextRequest) {
     const action = searchParams.get("action")?.trim() ?? "";
     const table = searchParams.get("table")?.trim() ?? "";
     const userName = searchParams.get("userName")?.trim() ?? "";
-    const fromDate = searchParams.get("from")?.trim() ?? "";
-    const toDate = searchParams.get("to")?.trim() ?? "";
+    const dates = dayFilter(searchParams, "l.created_at", await getShopTimeZone());
 
     const page = parsePositiveInt(searchParams.get("page"), 1, 1000000);
     const pageSize = parsePositiveInt(
@@ -78,18 +49,6 @@ export async function GET(request: NextRequest) {
       200,
     );
     const offset = (page - 1) * pageSize;
-
-    if (fromDate && !isValidDateInput(fromDate)) {
-      throw new ApiError(400, "Invalid from date. Use YYYY-MM-DD");
-    }
-
-    if (toDate && !isValidDateInput(toDate)) {
-      throw new ApiError(400, "Invalid to date. Use YYYY-MM-DD");
-    }
-
-    if (fromDate && toDate && fromDate > toDate) {
-      throw new ApiError(400, "From date cannot be later than to date");
-    }
 
     const conditions: string[] = [];
     const values: QueryParam[] = [];
@@ -114,15 +73,8 @@ export async function GET(request: NextRequest) {
       values.push(`%${userName}%`);
     }
 
-    if (fromDate) {
-      conditions.push("l.created_at >= ?");
-      values.push(`${fromDate} 00:00:00`);
-    }
-
-    if (toDate) {
-      conditions.push("l.created_at <= ?");
-      values.push(`${toDate} 23:59:59`);
-    }
+    conditions.push(...dates.conditions);
+    values.push(...dates.values);
 
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
@@ -141,7 +93,7 @@ export async function GET(request: NextRequest) {
          FROM audit_logs l
          LEFT JOIN users u ON u.id = l.user_id
          ${where}
-         ORDER BY l.created_at DESC
+         ORDER BY l.created_at DESC, l.id
          LIMIT ?
          OFFSET ?`,
         [...values, pageSize, offset],

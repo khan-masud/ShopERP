@@ -1,23 +1,14 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
-import { z } from "zod";
 import { logAudit } from "@/lib/server/audit";
-import { roundMoney } from "@/lib/server/crypto";
+import { roundMoney } from "@/lib/money";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
+import { expenseSchema } from "@/lib/server/expenses";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
-
-const expenseCategories = ["Rent", "Electricity", "Salary", "Purchase", "Transport", "Other"] as const;
-
-const updateExpenseSchema = z.object({
-  title: z.string().min(2).max(191),
-  amount: z.number().positive("Amount must be greater than 0"),
-  category: z.enum(expenseCategories),
-  note: z.string().max(255).optional().nullable(),
-  expense_date: z.string(),
-});
 
 interface ExpenseRow extends RowDataPacket {
   id: string;
@@ -29,29 +20,6 @@ interface ExpenseRow extends RowDataPacket {
   created_at: Date;
   created_by_name: string | null;
   is_deleted: number;
-}
-
-function isValidDateInput(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false;
-  }
-
-  const [yearText, monthText, dayText] = value.split("-");
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const candidate = new Date(Date.UTC(year, month - 1, day));
-
-  return (
-    candidate.getUTCFullYear() === year
-    && candidate.getUTCMonth() + 1 === month
-    && candidate.getUTCDate() === day
-  );
-}
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
 }
 
 function parseExpenseId(value: string) {
@@ -130,21 +98,8 @@ export async function PUT(
     const resolvedParams = await params;
     const expenseId = parseExpenseId(resolvedParams.expenseId);
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = updateExpenseSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid expense payload");
-    }
-
-    const payload = parsed.data;
-    const expenseDate = payload.expense_date.trim();
-
-    if (!isValidDateInput(expenseDate)) {
-      throw new ApiError(422, "Invalid expense date. Use YYYY-MM-DD");
-    }
+    const payload = await readJson(request, expenseSchema);
+    const expenseDate = payload.expense_date;
 
     const updatedExpense = await withTransaction(async (conn) => {
       const [rows] = await conn.query<ExpenseRow[]>(
@@ -198,7 +153,7 @@ export async function PUT(
           action: "Expense Updated",
           tableName: "expenses",
           recordId: expenseId,
-          detail: `Expense updated from ${existing.title} (${existing.category}) amount ${existing.amount}`,
+          detail: `Expense updated from ${existing.title} (${existing.category}) amount ${existing.amount} to ${payload.title} (${payload.category}) amount ${payload.amount.toFixed(2)}`,
           userId: user.id,
           userEmail: user.email,
         },

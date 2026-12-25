@@ -6,21 +6,17 @@ import { logAudit } from "@/lib/server/audit";
 import { dbQuery } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, parsePositiveInt, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
-import { handleApiError, jsonOk } from "@/lib/server/response";
+import { handleApiError, jsonError, jsonOk } from "@/lib/server/response";
 
 const createCustomerSchema = z.object({
-  phone: z.string().min(8, "Phone number must be at least 8 digits").max(40),
+  phone: z.string().trim().min(8, "Phone number must be at least 8 digits").max(40),
   name: z.string().max(191).nullable().optional(),
   address: z.string().max(255).nullable().optional(),
   note: z.string().max(2000).nullable().optional(),
   type: z.enum(["VIP", "Regular", "Wholesale"]).optional(),
 });
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
 
 interface CustomerRow extends RowDataPacket {
   id: string;
@@ -60,16 +56,6 @@ function toNumber(value: unknown) {
 }
 
 type QueryParam = string | number | boolean | Date | null;
-
-function parsePositiveInt(value: string | null, fallback: number, max: number) {
-  const parsed = Number(value ?? fallback);
-
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-
-  return Math.min(Math.max(Math.floor(parsed), 1), max);
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -138,7 +124,7 @@ export async function GET(request: NextRequest) {
            GROUP BY customer_id
          ) dp ON dp.customer_id = c.id
          ${where}
-         ORDER BY c.updated_at DESC
+         ORDER BY c.updated_at DESC, c.id
          LIMIT ?
          OFFSET ?`,
         [...values, pageSize, offset],
@@ -194,16 +180,8 @@ export async function POST(request: NextRequest) {
     const user = await requireUserFromRequest(request);
     await assertPermission(user, "customers", "add");
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = createCustomerSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid customer data");
-    }
-
-    const { phone, name, address, note, type = "Regular" } = parsed.data;
+    const payload = await readJson(request, createCustomerSchema);
+    const { phone, name, address, note, type = "Regular" } = payload;
     const cleanPhone = phone.trim();
     const cleanCustomerName = cleanText(name);
     const cleanCustomerAddress = cleanText(address);
@@ -236,7 +214,7 @@ export async function POST(request: NextRequest) {
 
     await logAudit(
       {
-        action: "CREATE",
+        action: "Customer Added",
         tableName: "customers",
         recordId: customerId,
         userId: user.id,
@@ -256,7 +234,10 @@ export async function POST(request: NextRequest) {
 
     return jsonOk({ customer: createdCustomerRows[0] }, 201);
   } catch (error) {
+    if ((error as { code?: string }).code === "ER_DUP_ENTRY") {
+      return jsonError("A customer with this phone number already exists", 409);
+    }
+
     return handleApiError(error);
   }
 }
-

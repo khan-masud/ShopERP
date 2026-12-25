@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { clsx } from "clsx";
 import { X } from "lucide-react";
+import { useDialog } from "@/components/ui/useDialog";
 
 export type SlideOverProps = {
   isOpen: boolean;
@@ -30,23 +31,9 @@ export function SlideOver({
   width = "lg",
   className,
 }: SlideOverProps) {
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isOpen) {
-        onClose();
-      }
-    }
-
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
-    }
-
-    return () => {
-      document.body.style.overflow = "";
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialog(dialogRef, isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -62,15 +49,20 @@ export function SlideOver({
       {/* Slide-over Panel */}
       <div
         className={clsx(
-          "relative flex h-full w-full flex-col border-l border-slate-200 bg-white shadow-2xl z-10 transition-transform duration-300 ease-out",
+          "relative flex h-full outline-none w-full flex-col border-l border-slate-200 bg-white shadow-2xl z-10 transition-transform duration-300 ease-out",
           widthStyles[width],
           className,
         )}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        tabIndex={-1}
       >
         {title ? (
           <div className="flex items-start justify-between border-b border-slate-100 p-5">
             <div>
-              <h3 className="text-base font-semibold tracking-tight text-slate-900">{title}</h3>
+              <h3 id={titleId} className="text-base font-semibold tracking-tight text-slate-900">{title}</h3>
               {description ? (
                 <p className="mt-0.5 text-xs text-slate-500">{description}</p>
               ) : null}

@@ -5,7 +5,9 @@ import { z } from "zod";
 import { logAudit } from "@/lib/server/audit";
 import { dbQuery, withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
-import { assertPermission } from "@/lib/server/permissions";
+import { assertPermission, canViewCost } from "@/lib/server/permissions";
+import { withoutCost } from "@/lib/server/products";
+import { cleanText, parsePositiveInt } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
@@ -61,21 +63,6 @@ const stockAdjustSchema = z.object({
   quantity_change: z.number().int().refine((value) => value !== 0, "Quantity change cannot be zero"),
   note: z.string().max(255).optional().nullable(),
 });
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
-
-function parsePositiveInt(value: string | null, fallback: number, max: number) {
-  const parsed = Number(value ?? fallback);
-
-  if (!Number.isFinite(parsed)) {
-    return fallback;
-  }
-
-  return Math.min(Math.max(Math.floor(parsed), 1), max);
-}
 
 function parseStockStatus(value: string | null, lowOnly: boolean): StockStatusFilter {
   if (value === "low_stock") {
@@ -227,8 +214,10 @@ export async function GET(request: NextRequest) {
     const historyTotalCount = Number(historyCountRows[0]?.total_count ?? 0);
     const historyTotalPages = Math.max(1, Math.ceil(historyTotalCount / historyPageSize));
 
+    const showCost = await canViewCost(user);
+
     return jsonOk({
-      products,
+      products: showCost ? products : products.map(withoutCost),
       products_pagination: {
         page: productPage,
         page_size: productPageSize,

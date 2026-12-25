@@ -2,7 +2,8 @@ import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { dbQuery } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
-import { assertPermission } from "@/lib/server/permissions";
+import { assertPermission, canViewCost } from "@/lib/server/permissions";
+import { parseSaleId } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
@@ -10,10 +11,16 @@ interface SaleDetailRow extends RowDataPacket {
   id: number;
   customer_id: string | null;
   customer_name: string | null;
-  customer_phone: string;
+  customer_phone: string | null;
   customer_address: string | null;
   subtotal: string;
   discount_percent: string;
+  discount_amount: string;
+  vat_mode: "inclusive" | "exclusive";
+  vat_percent: string;
+  vat_amount: string;
+  rounding_amount: string;
+  original_total: string;
   total: string;
   paid: string;
   due: string;
@@ -31,7 +38,7 @@ interface SaleItemRow extends RowDataPacket {
   product_id: string;
   product_name: string;
   quantity: number;
-  buy_price: string;
+  buy_price?: string;
   sell_price: string;
   total: string;
   created_at: Date;
@@ -40,9 +47,18 @@ interface SaleItemRow extends RowDataPacket {
 interface DuePaymentRow extends RowDataPacket {
   id: string;
   amount: string;
+  method: string;
   note: string | null;
   created_at: Date;
   created_by_name: string | null;
+}
+
+interface PaymentEntryRow extends RowDataPacket {
+  kind: "sale" | "due" | "refund";
+  method: string;
+  amount: string;
+  reference: string | null;
+  created_at: Date;
 }
 
 interface PaymentSummaryRow extends RowDataPacket {
@@ -77,15 +93,6 @@ interface RefundSummaryRow extends RowDataPacket {
   amount_refunded: string;
 }
 
-function parseSaleId(input: string) {
-  const saleId = Number(input);
-  if (!Number.isInteger(saleId) || saleId <= 0) {
-    throw new ApiError(400, "Invalid sale id");
-  }
-
-  return saleId;
-}
-
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ saleId: string }> },
@@ -106,6 +113,12 @@ export async function GET(
          s.customer_address,
          s.subtotal,
          s.discount_percent,
+         s.discount_amount,
+         s.vat_mode,
+         s.vat_percent,
+         s.vat_amount,
+         s.rounding_amount,
+         s.original_total,
          s.total,
          s.tendered,
          s.paid,
@@ -129,9 +142,10 @@ export async function GET(
       throw new ApiError(404, "Sale not found");
     }
 
-    const [items, duePayments, paymentSummaryRows] = await Promise.all([
+    const showCost = await canViewCost(user);
+    const [items, duePayments, paymentSummaryRows, payments] = await Promise.all([
       dbQuery<SaleItemRow[]>(
-        `SELECT id, product_id, product_name, quantity, buy_price, sell_price, total, created_at
+        `SELECT id, product_id, product_name, quantity, sell_price, total, created_at${showCost ? ", buy_price" : ""}
          FROM sale_items
          WHERE sale_id = ?
            AND quantity > 0
@@ -139,7 +153,7 @@ export async function GET(
         [saleId],
       ),
       dbQuery<DuePaymentRow[]>(
-        `SELECT dp.id, dp.amount, dp.note, dp.created_at, u.name AS created_by_name
+        `SELECT dp.id, dp.amount, dp.method, dp.note, dp.created_at, u.name AS created_by_name
          FROM due_payments dp
          LEFT JOIN users u ON u.id = dp.created_by
          WHERE dp.sale_id = ?
@@ -153,46 +167,42 @@ export async function GET(
          WHERE sale_id = ?`,
         [saleId],
       ),
+      dbQuery<PaymentEntryRow[]>(
+        `SELECT kind, method, amount, reference, created_at
+         FROM payment_entries
+         WHERE sale_id = ?
+         ORDER BY created_at ASC, id ASC`,
+        [saleId],
+      ),
     ]);
 
-    let refundRows: SaleRefundRow[] = [];
-    let refundItems: SaleRefundItemRow[] = [];
-    let refundSummaryRows: RefundSummaryRow[] = [];
-
-    try {
-      [refundRows, refundItems, refundSummaryRows] = await Promise.all([
-        dbQuery<SaleRefundRow[]>(
-          `SELECT sr.id, sr.refund_note, sr.gross_amount, sr.refund_amount, sr.created_at, u.name AS created_by_name
-           FROM sale_refunds sr
-           LEFT JOIN users u ON u.id = sr.created_by
-           WHERE sr.sale_id = ?
-           ORDER BY sr.created_at DESC`,
-          [saleId],
-        ),
-        dbQuery<SaleRefundItemRow[]>(
-          `SELECT id, refund_id, sale_item_id, product_id, product_name, quantity, gross_total, refund_total, created_at
-           FROM sale_refund_items
-           WHERE sale_id = ?
-           ORDER BY created_at DESC, id DESC`,
-          [saleId],
-        ),
-        dbQuery<RefundSummaryRow[]>(
-          `SELECT
-             COUNT(DISTINCT refund_id) AS refund_count,
-             COALESCE(SUM(quantity), 0) AS units_refunded,
-             COALESCE(SUM(gross_total), 0) AS gross_refunded,
-             COALESCE(SUM(refund_total), 0) AS amount_refunded
-           FROM sale_refund_items
-           WHERE sale_id = ?`,
-          [saleId],
-        ),
-      ]);
-    } catch {
-      // Refund tables may not exist before migration is applied; keep detail API usable.
-      refundRows = [];
-      refundItems = [];
-      refundSummaryRows = [];
-    }
+    const [refundRows, refundItems, refundSummaryRows] = await Promise.all([
+      dbQuery<SaleRefundRow[]>(
+        `SELECT sr.id, sr.refund_note, sr.gross_amount, sr.refund_amount, sr.created_at, u.name AS created_by_name
+         FROM sale_refunds sr
+         LEFT JOIN users u ON u.id = sr.created_by
+         WHERE sr.sale_id = ?
+         ORDER BY sr.created_at DESC`,
+        [saleId],
+      ),
+      dbQuery<SaleRefundItemRow[]>(
+        `SELECT id, refund_id, sale_item_id, product_id, product_name, quantity, gross_total, refund_total, created_at
+         FROM sale_refund_items
+         WHERE sale_id = ?
+         ORDER BY created_at DESC, id DESC`,
+        [saleId],
+      ),
+      dbQuery<RefundSummaryRow[]>(
+        `SELECT
+           COUNT(DISTINCT refund_id) AS refund_count,
+           COALESCE(SUM(quantity), 0) AS units_refunded,
+           COALESCE(SUM(gross_total), 0) AS gross_refunded,
+           COALESCE(SUM(refund_total), 0) AS amount_refunded
+         FROM sale_refund_items
+         WHERE sale_id = ?`,
+        [saleId],
+      ),
+    ]);
 
     const refundItemsById = new Map<string, SaleRefundItemRow[]>();
     for (const row of refundItems) {
@@ -223,6 +233,7 @@ export async function GET(
     return jsonOk({
       sale,
       items,
+      payments,
       due_payments: duePayments,
       payment_summary: paymentSummaryRows[0] ?? { total_due_paid: "0.00" },
       refunds,

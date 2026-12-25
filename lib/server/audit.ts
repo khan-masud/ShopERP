@@ -1,5 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 import type { NextRequest } from "next/server";
+import { getClientIp } from "@/lib/server/client-ip";
 import { dbExecute } from "@/lib/server/db";
 
 type AuditPayload = {
@@ -12,26 +13,13 @@ type AuditPayload = {
   ipAddress?: string | null;
 };
 
-function extractIp(request?: NextRequest) {
-  if (!request) {
-    return null;
-  }
-
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0]?.trim() ?? null;
-  }
-
-  return request.headers.get("x-real-ip");
-}
-
 export async function logAudit(
   payload: AuditPayload,
   request?: NextRequest,
   conn?: PoolConnection,
 ) {
   const detail = payload.detail.slice(0, 5000);
-  const ipAddress = payload.ipAddress ?? extractIp(request);
+  const ipAddress = payload.ipAddress ?? (request ? getClientIp(request) : null);
 
   await dbExecute(
     `INSERT INTO audit_logs (

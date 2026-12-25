@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { ApiError, isDbConnectionCapacityError } from "@/lib/server/errors";
+import { ApiError, isDbConnectionCapacityError, isDbInvalidValueError } from "@/lib/server/errors";
 
 const noStoreHeaders = {
   "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
@@ -28,6 +28,14 @@ export function jsonError(message: string, status = 400, details?: unknown) {
 export function handleApiError(error: unknown) {
   if (error instanceof ApiError) {
     return jsonError(error.message, error.status);
+  }
+
+  if (error instanceof URIError) {
+    return jsonError("Invalid characters in the address", 400);
+  }
+
+  if (isDbInvalidValueError(error)) {
+    return jsonError("One of the values is too long, too large or not valid", 422);
   }
 
   if (isDbConnectionCapacityError(error)) {

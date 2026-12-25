@@ -1,4 +1,7 @@
+import type { Metadata } from "next";
 import { guardModulePage } from "@/lib/server/page-guards";
+
+export const metadata: Metadata = { title: "Expenses" };
 
 export default async function ExpensesLayout({
   children,

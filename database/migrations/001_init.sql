@@ -309,10 +309,17 @@ PREPARE sales_tendered_stmt FROM @sales_tendered_sql;
 EXECUTE sales_tendered_stmt;
 DEALLOCATE PREPARE sales_tendered_stmt;
 
-UPDATE sales
-SET tendered = paid
-WHERE tendered = 0
-  AND paid > 0;
+-- Only fill the column when it was just added. Later on, tendered = 0 with paid > 0
+-- is a normal state: a sale made on due that was paid afterwards.
+SET @sales_tendered_fill_sql := IF(
+  @sales_tendered_exists = 0,
+  'UPDATE sales SET tendered = paid WHERE paid > 0',
+  'SELECT 1'
+);
+
+PREPARE sales_tendered_fill_stmt FROM @sales_tendered_fill_sql;
+EXECUTE sales_tendered_fill_stmt;
+DEALLOCATE PREPARE sales_tendered_fill_stmt;
 
 SET @expenses_is_deleted_exists := (
   SELECT COUNT(*)
@@ -386,7 +393,7 @@ PREPARE customers_note_stmt FROM @customers_note_sql;
 EXECUTE customers_note_stmt;
 DEALLOCATE PREPARE customers_note_stmt;
 
-INSERT INTO role_permissions (role, module_key, can_view, can_add, can_edit, can_delete)
+INSERT IGNORE INTO role_permissions (role, module_key, can_view, can_add, can_edit, can_delete)
 VALUES
 ('staff', 'dashboard', 1, 0, 0, 0),
 ('staff', 'products', 1, 1, 0, 0),
@@ -397,12 +404,7 @@ VALUES
 ('staff', 'expenses', 0, 0, 0, 0),
 ('staff', 'audit', 0, 0, 0, 0),
 ('staff', 'stock', 1, 0, 1, 0),
-('staff', 'permissions', 0, 0, 0, 0)
-ON DUPLICATE KEY UPDATE
-  can_view = VALUES(can_view),
-  can_add = VALUES(can_add),
-  can_edit = VALUES(can_edit),
-  can_delete = VALUES(can_delete);
+('staff', 'permissions', 0, 0, 0, 0);
 
 INSERT IGNORE INTO site_settings (
   id,

@@ -3,11 +3,11 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Calendar,
   ChevronLeft,
   ChevronRight,
   CreditCard,
   DollarSign,
+  Printer,
   Receipt,
   RotateCcw,
   Search,
@@ -18,6 +18,13 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatCard } from "@/components/ui/StatCard";
+import { PaymentMethodSelect } from "@/components/common/PaymentMethodSelect";
+import { printHtml } from "@/lib/html";
+import { createIdempotencyKeys } from "@/lib/idempotency-key";
+import { roundMoney } from "@/lib/money";
+import { paymentMethodLabel, type PaymentMethod } from "@/lib/payment-methods";
+import type { VatMode } from "@/lib/pricing";
+import { buildReceiptHtml } from "@/lib/receipt";
 import { formatDateTime, formatTaka } from "@/lib/utils";
 
 type SalesSummary = {
@@ -30,7 +37,7 @@ type SalesSummary = {
 type SaleListItem = {
   id: number;
   customer_name: string | null;
-  customer_phone: string;
+  customer_phone: string | null;
   subtotal: string;
   discount_percent: string;
   total: string;
@@ -51,7 +58,7 @@ type SaleDetailItem = {
   id: number;
   customer_id: string | null;
   customer_name: string | null;
-  customer_phone: string;
+  customer_phone: string | null;
   customer_address: string | null;
   subtotal: string;
   discount_percent: string;
@@ -63,6 +70,11 @@ type SaleDetailItem = {
   created_at: string;
   created_by_name: string | null;
   customer_type: "VIP" | "Regular" | "Wholesale" | null;
+  discount_amount: string;
+  vat_mode: VatMode;
+  vat_percent: string;
+  vat_amount: string;
+  rounding_amount: string;
   customer_due: string | null;
   loyalty_points: number | null;
 };
@@ -72,7 +84,6 @@ type SaleItem = {
   product_id: string;
   product_name: string;
   quantity: number;
-  buy_price: string;
   sell_price: string;
   total: string;
   created_at: string;
@@ -111,6 +122,7 @@ type SaleRefund = {
 type SaleDetailResponse = {
   sale: SaleDetailItem;
   items: SaleItem[];
+  payments: Array<{ kind: "sale" | "due" | "refund"; method: string; amount: string; reference: string | null; created_at: string }>;
   due_payments: DuePayment[];
   payment_summary: {
     total_due_paid: string;
@@ -157,9 +169,9 @@ function parseNumber(value: string | number | null | undefined) {
 }
 
 function resolveRefundBadge(sale: SaleListItem) {
-  const totalQty = parseNumber(sale.total_quantity);
+  // total_quantity is what the customer still has.
   const refundedQty = parseNumber(sale.refunded_quantity);
-  const remainingQty = Math.max(totalQty - refundedQty, 0);
+  const remainingQty = parseNumber(sale.total_quantity);
 
   if (refundedQty > 0 && remainingQty <= 0) {
     return <Badge variant="danger" size="sm" dot>Refunded</Badge>;
@@ -170,13 +182,6 @@ function resolveRefundBadge(sale: SaleListItem) {
   }
 
   return null;
-}
-
-function generateIdempotencyKey(prefix: string) {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 async function fetchSalesList(filters: {
@@ -211,6 +216,49 @@ async function fetchSaleDetails(saleId: number) {
   return payload.data;
 }
 
+/** The receipt as the sale stands now, after any returns. */
+function printReceipt({ sale, items, payments, refund_summary: refunds }: SaleDetailResponse) {
+  const paidByMethod = new Map<string, number>();
+  for (const payment of payments) {
+    const amount = roundMoney((paidByMethod.get(payment.method) ?? 0) + Number(payment.amount));
+    paidByMethod.set(payment.method, amount);
+  }
+
+  const printed = printHtml(
+    buildReceiptHtml({
+      saleId: sale.id,
+      date: sale.created_at,
+      customerName: sale.customer_name,
+      customerPhone: sale.customer_phone,
+      cashier: sale.created_by_name,
+      items: items.map((item) => ({
+        name: item.product_name,
+        quantity: item.quantity,
+        price: Number(item.sell_price),
+        total: Number(item.total),
+      })),
+      subtotal: Number(sale.subtotal),
+      discount: Number(sale.discount_amount),
+      vatPercent: Number(sale.vat_percent),
+      vatMode: sale.vat_mode,
+      vat: Number(sale.vat_amount),
+      rounding: Number(sale.rounding_amount),
+      total: Number(sale.total),
+      payments: [...paidByMethod]
+        .filter(([, amount]) => amount !== 0)
+        .map(([method, amount]) => ({ method, amount })),
+      paid: Number(sale.paid),
+      due: Number(sale.due),
+      change: 0,
+      refunded: Number(refunds.amount_refunded),
+    }),
+  );
+
+  if (!printed) {
+    toast.error("This browser cannot print the receipt");
+  }
+}
+
 export default function SalesPage() {
   const queryClient = useQueryClient();
   const initialRouteSaleId = useMemo(() => {
@@ -227,10 +275,15 @@ export default function SalesPage() {
   const [dueOnly, setDueOnly] = useState(false);
   const [refundFilter, setRefundFilter] = useState<RefundFilter>("all");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const pageSize = 25;
   const [selectedSaleId, setSelectedSaleId] = useState<number | null>(initialRouteSaleId);
   const [dueAmount, setDueAmount] = useState("");
   const [dueNote, setDueNote] = useState("");
+  const [dueMethod, setDueMethod] = useState<PaymentMethod>("cash");
+  const [dueReference, setDueReference] = useState("");
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>("cash");
+  const [dueKeys] = useState(() => createIdempotencyKeys("sale-due"));
+  const [refundKeys] = useState(() => createIdempotencyKeys("sale-refund"));
   const [refundNote, setRefundNote] = useState("");
   const [refundQuantities, setRefundQuantities] = useState<Record<string, string>>({});
 
@@ -304,16 +357,13 @@ export default function SalesPage() {
       const parsed = Number(rawValue);
       if (!Number.isFinite(parsed)) continue;
 
-      const alreadyRefunded = refundedQuantityByItemId[item.id] ?? 0;
-      const maxRefundable = Math.max(item.quantity - alreadyRefunded, 0);
-
-      const safeQuantity = Math.min(Math.max(Math.floor(parsed), 0), maxRefundable);
+      const safeQuantity = Math.min(Math.max(Math.floor(parsed), 0), item.quantity);
       if (safeQuantity > 0) {
         selected.push({ sale_item_id: item.id, quantity: safeQuantity });
       }
     }
     return selected;
-  }, [refundQuantities, saleDetail, refundedQuantityByItemId]);
+  }, [refundQuantities, saleDetail]);
 
   const collectDueMutation = useMutation({
     mutationFn: async () => {
@@ -323,16 +373,19 @@ export default function SalesPage() {
         throw new Error("Enter a valid payment amount");
       }
 
+      const body = JSON.stringify({
+        amount: parsedAmount,
+        method: dueMethod,
+        reference: dueReference.trim() || null,
+        note: dueNote.trim() || null,
+      });
       const res = await fetch(`/api/sales/${activeSaleId}/due-payment`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": generateIdempotencyKey("sale-due"),
+          "Idempotency-Key": dueKeys.keyFor(`${activeSaleId}:${body}`),
         },
-        body: JSON.stringify({
-          amount: parsedAmount,
-          note: dueNote.trim() || null,
-        }),
+        body,
       });
 
       const payload = (await res.json()) as ApiSuccess<unknown> | ApiErrorPayload;
@@ -342,8 +395,10 @@ export default function SalesPage() {
     },
     onSuccess: async () => {
       toast.success("Due payment collected successfully");
+      dueKeys.clear();
       setDueAmount("");
       setDueNote("");
+      setDueReference("");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["sales-history"] }),
         queryClient.invalidateQueries({ queryKey: ["sale-detail", activeSaleId] }),
@@ -358,17 +413,18 @@ export default function SalesPage() {
       if (!activeSaleId) throw new Error("Select a sale first");
       if (selectedRefundItems.length === 0) throw new Error("Select at least one item to refund");
 
+      const body = JSON.stringify({
+        note: refundNote.trim() || null,
+        method: refundMethod,
+        items: selectedRefundItems,
+      });
       const res = await fetch(`/api/sales/${activeSaleId}/refund`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": generateIdempotencyKey("sale-refund"),
+          "Idempotency-Key": refundKeys.keyFor(`${activeSaleId}:${body}`),
         },
-        body: JSON.stringify({
-          note: refundNote.trim() || null,
-          refund_note: refundNote.trim() || null,
-          items: selectedRefundItems,
-        }),
+        body,
       });
 
       const payload = (await res.json()) as ApiSuccess<unknown> | ApiErrorPayload;
@@ -378,6 +434,7 @@ export default function SalesPage() {
     },
     onSuccess: async () => {
       toast.success("Refund processed and inventory stock restored");
+      refundKeys.clear();
       setRefundNote("");
       setRefundQuantities({});
       await Promise.all([
@@ -401,12 +458,13 @@ export default function SalesPage() {
           icon={<Receipt size={15} />}
           hint="Completed checkout orders"
         />
-        <div
+        <button
+          type="button"
           onClick={() => {
             setDueOnly((prev) => !prev);
             setPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Pending Due Invoices"
@@ -415,7 +473,7 @@ export default function SalesPage() {
             icon={<CreditCard size={15} />}
             hint={dueOnly ? "Filter active (Showing dues)" : "Click to show due invoices"}
           />
-        </div>
+        </button>
         <StatCard
           title="Total Registered Clients"
           value={String(stats.total_customers)}
@@ -452,7 +510,7 @@ export default function SalesPage() {
                     }}
                     className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
                       refundFilter === "all"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-primary text-white"
                         : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                     }`}
                   >
@@ -573,7 +631,11 @@ export default function SalesPage() {
                             isSelected ? "bg-blue-50/70" : "hover:bg-slate-50/60"
                           }`}
                         >
-                          <td className="p-3 font-semibold text-slate-900">#{sale.id}</td>
+                          <td className="p-3 font-semibold text-slate-900">
+                            <button type="button" className="hover:underline">
+                              #{sale.id}
+                            </button>
+                          </td>
                           <td className="p-3">
                             <p className="font-medium text-slate-900">
                               {sale.customer_name || "Walk-in"}
@@ -587,7 +649,7 @@ export default function SalesPage() {
                             {hasDue ? (
                               <span className="font-bold text-rose-600">{formatTaka(sale.due)}</span>
                             ) : (
-                              <span className="text-slate-400">৳0.00</span>
+                              <span className="text-slate-400">{formatTaka(0)}</span>
                             )}
                           </td>
                           <td className="p-3">
@@ -621,6 +683,7 @@ export default function SalesPage() {
               <div className="flex items-center gap-1">
                 <Button
                   size="xs"
+                  aria-label="Previous page"
                   variant="secondary"
                   onClick={() => setPage((p) => Math.max(p - 1, 1))}
                   disabled={page <= 1}
@@ -632,6 +695,7 @@ export default function SalesPage() {
                 </span>
                 <Button
                   size="xs"
+                  aria-label="Next page"
                   variant="secondary"
                   onClick={() => setPage((p) => Math.min(p + 1, pagination.total_pages))}
                   disabled={page >= pagination.total_pages}
@@ -664,6 +728,10 @@ export default function SalesPage() {
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
+                    <Button size="xs" variant="secondary" onClick={() => printReceipt(saleDetail)}>
+                      <Printer size={12} />
+                      Print receipt
+                    </Button>
                     {parseNumber(saleDetail.sale.due) > 0 ? (
                       <Badge variant="warning" dot>
                         Due {formatTaka(saleDetail.sale.due)}
@@ -683,7 +751,8 @@ export default function SalesPage() {
                   <div className="flex justify-between">
                     <span>Customer:</span>
                     <span className="font-semibold text-slate-900">
-                      {saleDetail.sale.customer_name || "Walk-in Customer"} ({saleDetail.sale.customer_phone})
+                      {saleDetail.sale.customer_name || "Walk-in Customer"}
+                      {saleDetail.sale.customer_phone ? ` (${saleDetail.sale.customer_phone})` : ""}
                     </span>
                   </div>
                   {saleDetail.sale.note ? (
@@ -722,9 +791,11 @@ export default function SalesPage() {
                   <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900">
                     Collect Due For Invoice #{saleDetail.sale.id}
                   </h4>
-                  <div className="mt-3 flex gap-2">
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <PaymentMethodSelect value={dueMethod} onChange={setDueMethod} />
                     <input
                       type="number"
+                      aria-label="Payment amount"
                       placeholder="0.00"
                       min="0.01"
                       step="0.01"
@@ -742,6 +813,17 @@ export default function SalesPage() {
                       Receive Payment
                     </Button>
                   </div>
+                  {dueMethod !== "cash" ? (
+                    <input
+                      type="text"
+                      maxLength={100}
+                      aria-label="Transaction number"
+                      placeholder="Transaction number (optional)"
+                      value={dueReference}
+                      onChange={(e) => setDueReference(e.target.value)}
+                      className="mt-2 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                    />
+                  ) : null}
                 </Card>
               ) : null}
 
@@ -759,7 +841,7 @@ export default function SalesPage() {
                     <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
                       <tr>
                         <th className="p-2 text-left">Item</th>
-                        <th className="p-2 text-right">Sold</th>
+                        <th className="p-2 text-right">Qty</th>
                         <th className="p-2 text-right">Unit Price</th>
                         <th className="p-2 text-right">Return Qty</th>
                       </tr>
@@ -767,7 +849,7 @@ export default function SalesPage() {
                     <tbody className="divide-y divide-slate-100">
                       {saleDetail.items.map((item) => {
                         const alreadyRefunded = refundedQuantityByItemId[item.id] ?? 0;
-                        const availableToRefund = Math.max(item.quantity - alreadyRefunded, 0);
+                        const availableToRefund = item.quantity;
 
                         return (
                           <tr key={item.id}>
@@ -831,6 +913,14 @@ export default function SalesPage() {
                       onChange={(e) => setRefundNote(e.target.value)}
                       className="h-8 w-full rounded-lg border border-rose-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
                     />
+
+                    <div className="flex items-center gap-2 text-xs text-rose-900">
+                      <span>Return money by</span>
+                      <PaymentMethodSelect value={refundMethod} onChange={setRefundMethod} />
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      The refund first lowers any due on this invoice. Only the rest is paid back.
+                    </p>
 
                     <Button
                       onClick={() => refundMutation.mutate()}
@@ -933,23 +1023,33 @@ export default function SalesPage() {
               ) : null}
 
               {/* Payment Timeline / Due Receipts */}
-              {saleDetail.due_payments.length > 0 ? (
+              {saleDetail.payments.length > 0 ? (
                 <Card className="p-4 space-y-2">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Due Payment Timeline
+                    Payment Timeline
                   </h4>
                   <div className="divide-y divide-slate-100 text-xs">
-                    {saleDetail.due_payments.map((p) => (
-                      <div key={p.id} className="flex items-center justify-between py-2">
-                        <div>
-                          <span className="font-bold text-emerald-600">+{formatTaka(p.amount)}</span>
-                          <span className="text-slate-400 ml-2">by {p.created_by_name || "Staff"}</span>
+                    {saleDetail.payments.map((payment, index) => {
+                      const amount = Number(payment.amount);
+                      return (
+                        <div key={index} className="flex items-center justify-between gap-2 py-2">
+                          <div>
+                            <span className={`font-bold ${amount < 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                              {amount < 0 ? "-" : "+"}
+                              {formatTaka(Math.abs(amount))}
+                            </span>
+                            <span className="ml-2 text-slate-500">
+                              {{ sale: "At sale", due: "Due payment", refund: "Refund" }[payment.kind]},{" "}
+                              {paymentMethodLabel(payment.method)}
+                              {payment.reference ? ` (${payment.reference})` : ""}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-slate-400">
+                            {formatDateTime(payment.created_at)}
+                          </span>
                         </div>
-                        <span className="text-[11px] text-slate-400">
-                          {formatDateTime(p.created_at)}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </Card>
               ) : null}

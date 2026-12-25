@@ -2,8 +2,11 @@ import { randomUUID } from "crypto";
 import type { RowDataPacket } from "mysql2/promise";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { loyaltyPointsFor } from "@/lib/loyalty";
+import { roundMoney } from "@/lib/money";
+import { PAYMENT_METHODS } from "@/lib/payment-methods";
+import { priceRefund, type VatMode } from "@/lib/pricing";
 import { logAudit } from "@/lib/server/audit";
-import { roundMoney } from "@/lib/server/crypto";
 import { withTransaction } from "@/lib/server/db";
 import { ApiError } from "@/lib/server/errors";
 import {
@@ -12,7 +15,9 @@ import {
   completeIdempotentRequest,
   readIdempotencyKey,
 } from "@/lib/server/idempotency";
+import { recordPayment } from "@/lib/server/payments";
 import { assertPermission } from "@/lib/server/permissions";
+import { cleanText, parseSaleId, readJson } from "@/lib/server/request";
 import { requireUserFromRequest } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
@@ -28,13 +33,17 @@ const refundSchema = z.object({
     .max(100, "Too many items selected for refund"),
   note: z.string().max(255).optional().nullable(),
   refund_note: z.string().max(255).optional().nullable(),
+  /** How the money goes back to the customer. */
+  method: z.enum(PAYMENT_METHODS).default("cash"),
 });
 
 interface SaleRow extends RowDataPacket {
   id: number;
   customer_id: string | null;
-  customer_phone: string;
-  discount_percent: string;
+  customer_phone: string | null;
+  discount_amount: string;
+  vat_mode: VatMode;
+  vat_amount: string;
   subtotal: string;
   total: string;
   paid: string;
@@ -55,7 +64,7 @@ interface SaleItemRow extends RowDataPacket {
   quantity: number;
   buy_price: string;
   sell_price: string;
-  total: string;
+  remaining_net: string;
 }
 
 interface ProductRow extends RowDataPacket {
@@ -81,6 +90,7 @@ type SaleRefundResponse = {
   gross_refund: number;
   refund_amount: number;
   cash_returned: number;
+  method: string;
   sale_subtotal_before: number;
   sale_subtotal_after: number;
   sale_total_before: number;
@@ -100,20 +110,6 @@ type SaleRefundTxResult = {
   data: SaleRefundResponse;
 };
 
-function parseSaleId(input: string) {
-  const saleId = Number(input);
-  if (!Number.isInteger(saleId) || saleId <= 0) {
-    throw new ApiError(400, "Invalid sale id");
-  }
-
-  return saleId;
-}
-
-function cleanText(value?: string | null) {
-  const text = value?.trim();
-  return text ? text : null;
-}
-
 function toMoney(value: unknown) {
   return roundMoney(Number(value ?? 0));
 }
@@ -129,19 +125,10 @@ export async function POST(
     const resolvedParams = await params;
     const saleId = parseSaleId(decodeURIComponent(resolvedParams.saleId));
 
-    const body = await request.json().catch(() => {
-      throw new ApiError(400, "Invalid JSON body");
-    });
-
-    const parsed = refundSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid refund payload");
-    }
-
-    const payload = parsed.data;
+    const payload = await readJson(request, refundSchema);
     const idempotencyKey = readIdempotencyKey(request);
     const idempotencyHash = idempotencyKey
-      ? buildIdempotencyHash({ saleId, items: payload.items, note: payload.note ?? null })
+      ? buildIdempotencyHash({ saleId, ...payload })
       : null;
 
     const result = await withTransaction<SaleRefundTxResult>(async (conn) => {
@@ -162,7 +149,7 @@ export async function POST(
       }
 
       const [saleRows] = await conn.query<SaleRow[]>(
-        `SELECT id, customer_id, customer_phone, discount_percent, subtotal, total, paid, due
+        `SELECT id, customer_id, customer_phone, discount_amount, vat_mode, vat_amount, subtotal, total, paid, due
          FROM sales
          WHERE id = ?
          LIMIT 1
@@ -183,23 +170,29 @@ export async function POST(
         );
       }
 
-      const saleItemIds = [...requestedItemQuantities.keys()];
-      if (saleItemIds.length === 0) {
-        throw new ApiError(400, "Select at least one item to refund");
-      }
-
-      const saleItemPlaceholders = saleItemIds.map(() => "?").join(", ");
+      // The whole sale is needed, because its last returned line settles the remainder.
       const [saleItemRows] = await conn.query<SaleItemRow[]>(
-        `SELECT id, sale_id, product_id, product_name, quantity, buy_price, sell_price, total
-         FROM sale_items
-         WHERE sale_id = ?
-           AND id IN (${saleItemPlaceholders})
-         FOR UPDATE`,
-        [sale.id, ...saleItemIds],
+        `SELECT si.id, si.sale_id, si.product_id, si.product_name, si.quantity, si.buy_price, si.sell_price,
+                si.net_total - COALESCE((
+                  SELECT SUM(ri.net_total) FROM sale_refund_items ri WHERE ri.sale_item_id = si.id
+                ), 0) AS remaining_net
+         FROM sale_items si
+         WHERE si.sale_id = ?
+         ORDER BY si.id
+         FOR UPDATE OF si`,
+        [sale.id],
       );
 
-      if (saleItemRows.length !== saleItemIds.length) {
-        throw new ApiError(400, "One or more selected sale items are invalid for this sale");
+      const itemRowById = new Map(saleItemRows.map((row) => [row.id, row]));
+      for (const [saleItemId, quantity] of requestedItemQuantities) {
+        const saleItem = itemRowById.get(saleItemId);
+        if (!saleItem) {
+          throw new ApiError(400, "One or more selected sale items are invalid for this sale");
+        }
+
+        if (quantity > saleItem.quantity) {
+          throw new ApiError(400, `Refund quantity exceeds sold quantity for ${saleItem.product_name}`);
+        }
       }
 
       let customerDueBefore = 0;
@@ -221,68 +214,51 @@ export async function POST(
         customer = customerRows[0] ?? null;
       }
 
-      const discountPercent = toMoney(sale.discount_percent);
-      const itemRowById = new Map(saleItemRows.map((row) => [row.id, row]));
+      const price = priceRefund({
+        sale: {
+          subtotal: toMoney(sale.subtotal),
+          discountAmount: toMoney(sale.discount_amount),
+          vatAmount: toMoney(sale.vat_amount),
+          vatMode: sale.vat_mode,
+          total: toMoney(sale.total),
+        },
+        lines: saleItemRows.map((row) => ({
+          unitPrice: Number(row.sell_price),
+          remainingQuantity: row.quantity,
+          remainingNet: toMoney(row.remaining_net),
+          refundQuantity: requestedItemQuantities.get(row.id) ?? 0,
+        })),
+      });
 
-      const refundLines: RefundLine[] = [];
-      let grossRefund = 0;
-      let refundAmount = 0;
+      const refundLines = saleItemRows
+        .map((row, index) => ({
+          sale_item_id: row.id,
+          product_id: row.product_id,
+          product_name: row.product_name,
+          quantity: requestedItemQuantities.get(row.id) ?? 0,
+          quantity_before: row.quantity,
+          quantity_after: row.quantity - (requestedItemQuantities.get(row.id) ?? 0),
+          gross_amount: price.lines[index].gross,
+          refund_amount: price.lines[index].refund,
+          net_amount: price.lines[index].net,
+        }))
+        .filter((line) => line.quantity > 0)
+        // Same order as checkout, so a sale and a refund cannot block each other.
+        .sort((a, b) => (a.product_id < b.product_id ? -1 : 1));
 
-      for (const [saleItemId, quantityRequested] of requestedItemQuantities.entries()) {
-        const saleItem = itemRowById.get(saleItemId);
-
-        if (!saleItem) {
-          throw new ApiError(400, "Selected sale item was not found");
-        }
-
-        if (quantityRequested > saleItem.quantity) {
-          throw new ApiError(
-            400,
-            `Refund quantity exceeds sold quantity for ${saleItem.product_name}`,
-          );
-        }
-
-        const grossAmount = toMoney(Number(saleItem.sell_price) * quantityRequested);
-        const lineRefundAmount = toMoney(grossAmount * (1 - discountPercent / 100));
-
-        grossRefund = toMoney(grossRefund + grossAmount);
-        refundAmount = toMoney(refundAmount + lineRefundAmount);
-
-        const quantityAfter = saleItem.quantity - quantityRequested;
-
-        refundLines.push({
-          sale_item_id: saleItem.id,
-          product_id: saleItem.product_id,
-          product_name: saleItem.product_name,
-          quantity: quantityRequested,
-          quantity_before: saleItem.quantity,
-          quantity_after: quantityAfter,
-          gross_amount: grossAmount,
-          refund_amount: lineRefundAmount,
-        });
-      }
-
-      if (refundLines.length === 0 || refundAmount <= 0) {
-        throw new ApiError(400, "Refund amount must be greater than zero");
-      }
-
+      const grossRefund = price.gross;
+      const refundAmount = price.refund;
       const saleSubtotalBefore = toMoney(sale.subtotal);
       const saleTotalBefore = toMoney(sale.total);
       const salePaidBefore = toMoney(sale.paid);
       const saleDueBefore = toMoney(sale.due);
-
-      if (refundAmount > saleTotalBefore) {
-        throw new ApiError(400, "Refund amount exceeds sale total");
-      }
-
-      const saleSubtotalAfter = toMoney(Math.max(saleSubtotalBefore - grossRefund, 0));
-      const saleTotalAfter = toMoney(Math.max(saleTotalBefore - refundAmount, 0));
+      const saleSubtotalAfter = price.saleAfter.subtotal;
+      const saleTotalAfter = price.saleAfter.total;
       const salePaidAfter = toMoney(Math.min(salePaidBefore, saleTotalAfter));
-      const saleDueAfter = toMoney(Math.max(saleTotalAfter - salePaidAfter, 0));
-      const cashReturned = toMoney(Math.max(salePaidBefore - saleTotalAfter, 0));
+      const saleDueAfter = toMoney(saleTotalAfter - salePaidAfter);
+      const cashReturned = toMoney(salePaidBefore - salePaidAfter);
       const dueReduction = toMoney(Math.max(saleDueBefore - saleDueAfter, 0));
-
-      const loyaltyPointReduction = Math.floor(refundAmount / 50);
+      const loyaltyPointReduction = loyaltyPointsFor(saleTotalBefore) - loyaltyPointsFor(saleTotalAfter);
 
       if (customer) {
         customerDueBefore = toMoney(customer.due);
@@ -295,8 +271,9 @@ export async function POST(
 
       await conn.execute(
         `INSERT INTO sale_refunds (
-          id, sale_id, customer_id, refund_note, gross_amount, refund_amount, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+          id, sale_id, customer_id, refund_note, gross_amount, refund_amount,
+          vat_amount, cash_returned, created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
         [
           refundId,
           sale.id,
@@ -304,9 +281,23 @@ export async function POST(
           cleanText(payload.refund_note ?? payload.note),
           grossRefund,
           refundAmount,
+          price.vat,
+          cashReturned,
           user.id,
         ],
       );
+
+      if (cashReturned > 0) {
+        await recordPayment(conn, {
+          kind: "refund",
+          sourceId: refundId,
+          saleId: sale.id,
+          customerId: customer?.id ?? null,
+          method: payload.method,
+          amount: -cashReturned,
+          userId: user.id,
+        });
+      }
 
       for (const line of refundLines) {
         const matchingSaleItem = itemRowById.get(line.sale_item_id);
@@ -371,8 +362,8 @@ export async function POST(
         await conn.execute(
           `INSERT INTO sale_refund_items (
             id, refund_id, sale_item_id, sale_id, product_id, product_name,
-            quantity, buy_price, sell_price, gross_total, refund_total, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+            quantity, buy_price, sell_price, gross_total, refund_total, net_total, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
           [
             randomUUID(),
             refundId,
@@ -385,15 +376,26 @@ export async function POST(
             matchingSaleItem.sell_price,
             line.gross_amount,
             line.refund_amount,
+            line.net_amount,
           ],
         );
       }
 
       await conn.execute(
         `UPDATE sales
-         SET subtotal = ?, total = ?, paid = ?, due = ?
+         SET subtotal = ?, discount_amount = ?, vat_amount = ?, rounding_amount = ?,
+             total = ?, paid = ?, due = ?
          WHERE id = ?`,
-        [saleSubtotalAfter, saleTotalAfter, salePaidAfter, saleDueAfter, sale.id],
+        [
+          saleSubtotalAfter,
+          price.saleAfter.discountAmount,
+          price.saleAfter.vatAmount,
+          price.saleAfter.roundingAmount,
+          saleTotalAfter,
+          salePaidAfter,
+          saleDueAfter,
+          sale.id,
+        ],
       );
 
       if (customer) {
@@ -421,10 +423,11 @@ export async function POST(
       const responsePayload: SaleRefundResponse = {
         sale_id: sale.id,
         refund_id: refundId,
-        refund_lines: refundLines,
+        refund_lines: refundLines.map(({ net_amount: _net, ...line }) => line),
         gross_refund: grossRefund,
         refund_amount: refundAmount,
         cash_returned: cashReturned,
+        method: payload.method,
         sale_subtotal_before: saleSubtotalBefore,
         sale_subtotal_after: saleSubtotalAfter,
         sale_total_before: saleTotalBefore,

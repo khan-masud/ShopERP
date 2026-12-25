@@ -13,7 +13,7 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const variantStyles: Record<ButtonVariant, string> = {
   primary:
-    "bg-slate-900 text-white shadow-xs hover:bg-slate-800 focus-visible:ring-slate-900/20 active:bg-slate-950",
+    "bg-primary text-white shadow-xs hover:bg-primary-hover focus-visible:ring-slate-900/20",
   secondary:
     "bg-white text-slate-700 border border-slate-200/80 shadow-2xs hover:bg-slate-50 hover:text-slate-900 focus-visible:ring-slate-400/20",
   outline:

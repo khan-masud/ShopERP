@@ -4,17 +4,12 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
   Boxes,
   ChevronLeft,
   ChevronRight,
-  Clock,
   History,
   Layers,
   Package,
-  Plus,
-  RotateCcw,
   Search,
 } from "lucide-react";
 import toast from "react-hot-toast";
@@ -123,9 +118,9 @@ export default function StockPage() {
   const [productLookup, setProductLookup] = useState("");
   const [stockStatus, setStockStatus] = useState<StockStatusFilter>("all");
   const [productPage, setProductPage] = useState(1);
-  const [productPageSize, setProductPageSize] = useState(50);
+  const productPageSize = 50;
   const [historyPage, setHistoryPage] = useState(1);
-  const [historyPageSize, setHistoryPageSize] = useState(20);
+  const historyPageSize = 20;
   const [selectedProductId, setSelectedProductId] = useState("");
   const [changeType, setChangeType] = useState<"restock" | "adjustment">("restock");
   const [quantityChange, setQuantityChange] = useState("");
@@ -241,12 +236,13 @@ export default function StockPage() {
   return (
     <div className="space-y-6">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div
+        <button
+          type="button"
           onClick={() => {
             setStockStatus("all");
             setProductPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Total Stock Units"
@@ -255,14 +251,15 @@ export default function StockPage() {
             icon={<Layers size={15} />}
             hint={`${summary.total_products} distinct SKUs in catalog`}
           />
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => {
             setStockStatus((prev) => (prev === "low_stock" ? "all" : "low_stock"));
             setProductPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Low Stock Watchlist"
@@ -271,14 +268,15 @@ export default function StockPage() {
             icon={<AlertTriangle size={15} />}
             hint={stockStatus === "low_stock" ? "Filter active" : "Below reorder threshold"}
           />
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           onClick={() => {
             setStockStatus((prev) => (prev === "out_of_stock" ? "all" : "out_of_stock"));
             setProductPage(1);
           }}
-          className="cursor-pointer"
+          className="block w-full cursor-pointer text-left"
         >
           <StatCard
             title="Stock Exhausted"
@@ -287,7 +285,7 @@ export default function StockPage() {
             icon={<Package size={15} />}
             hint={stockStatus === "out_of_stock" ? "Filter active" : "Zero quantity left"}
           />
-        </div>
+        </button>
 
         <StatCard
           title="Catalog SKUs"
@@ -312,8 +310,9 @@ export default function StockPage() {
 
         <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-12">
           <div className="xl:col-span-4">
-            <label className="block text-xs font-medium text-slate-700">Select Product *</label>
+            <label htmlFor="stock-select-product" className="block text-xs font-medium text-slate-700">Select Product *</label>
             <input
+              id="stock-select-product"
               type="text"
               placeholder="Search by name or SKU..."
               value={productLookup}
@@ -340,8 +339,9 @@ export default function StockPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Action Type *</label>
+            <label htmlFor="stock-action-type" className="block text-xs font-medium text-slate-700">Action Type *</label>
             <select
+              id="stock-action-type"
               value={changeType}
               onChange={(e) => setChangeType(e.target.value as "restock" | "adjustment")}
               className="mt-1 h-9 w-full rounded-lg border border-slate-200/90 bg-slate-50/60 px-3 text-xs text-slate-700 focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/10"
@@ -352,8 +352,9 @@ export default function StockPage() {
           </div>
 
           <div className="xl:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">Quantity Delta *</label>
+            <label htmlFor="stock-quantity-delta" className="block text-xs font-medium text-slate-700">Quantity Delta *</label>
             <input
+              id="stock-quantity-delta"
               type="number"
               placeholder={changeType === "restock" ? "e.g. 50" : "e.g. -5 or 10"}
               value={quantityChange}
@@ -363,8 +364,9 @@ export default function StockPage() {
           </div>
 
           <div className="xl:col-span-3">
-            <label className="block text-xs font-medium text-slate-700">Adjustment Reason / Note</label>
+            <label htmlFor="stock-adjustment-reason-note" className="block text-xs font-medium text-slate-700">Adjustment Reason / Note</label>
             <input
+              id="stock-adjustment-reason-note"
               type="text"
               placeholder="e.g. Damaged batch / Supplier PO#492"
               value={note}
@@ -378,7 +380,7 @@ export default function StockPage() {
               onClick={handleApplyClick}
               disabled={adjustMutation.isPending || !selectedProductId}
               size="sm"
-              className="h-9 w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+              className="h-9 w-full bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
             >
               Apply
             </Button>
@@ -432,7 +434,7 @@ export default function StockPage() {
             <Button
               variant="primary"
               size="sm"
-              className="bg-slate-900 hover:bg-slate-800 text-white"
+              className="bg-primary hover:bg-primary-hover text-white"
               onClick={() => adjustMutation.mutate()}
               disabled={adjustMutation.isPending}
               isLoading={adjustMutation.isPending}
@@ -491,7 +493,7 @@ export default function StockPage() {
                   ) : products.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="p-8 text-center text-slate-400">
-                        No product stock matches found.
+                        {isError ? "Could not load the stock. Try again." : "No product stock matches found."}
                       </td>
                     </tr>
                   ) : (
@@ -537,6 +539,7 @@ export default function StockPage() {
               <div className="flex items-center gap-1">
                 <Button
                   size="xs"
+                  aria-label="Previous page"
                   variant="secondary"
                   onClick={() => setProductPage((p) => Math.max(p - 1, 1))}
                   disabled={productPage <= 1}
@@ -548,6 +551,7 @@ export default function StockPage() {
                 </span>
                 <Button
                   size="xs"
+                  aria-label="Next page"
                   variant="secondary"
                   onClick={() => setProductPage((p) => Math.min(p + 1, productsPagination.total_pages))}
                   disabled={productPage >= productsPagination.total_pages}
@@ -625,6 +629,7 @@ export default function StockPage() {
               <div className="flex items-center gap-1">
                 <Button
                   size="xs"
+                  aria-label="Previous page"
                   variant="secondary"
                   onClick={() => setHistoryPage((p) => Math.max(p - 1, 1))}
                   disabled={historyPage <= 1}
@@ -636,6 +641,7 @@ export default function StockPage() {
                 </span>
                 <Button
                   size="xs"
+                  aria-label="Next page"
                   variant="secondary"
                   onClick={() => setHistoryPage((p) => Math.min(p + 1, historyPagination.total_pages))}
                   disabled={historyPage >= historyPagination.total_pages}

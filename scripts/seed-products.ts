@@ -1,5 +1,5 @@
-import "./load-env";
-import mysql from "mysql2/promise";
+import type { RowDataPacket } from "mysql2/promise";
+import { connect } from "./db-connection";
 import { randomUUID } from "crypto";
 
 type Category = "Food" | "Beverages" | "Cleaning" | "Personal Care" | "Snacks" | "Household" | "Other";
@@ -391,39 +391,16 @@ const DEMO_PRODUCTS: DemoProduct[] = [
   },
 ];
 
-function buildDbConfig() {
-  const dbUrl = process.env.DATABASE_URL;
-
-  if (dbUrl) {
-    const parsed = new URL(dbUrl);
-    return {
-      host: parsed.hostname,
-      port: Number(parsed.port || 3306),
-      user: decodeURIComponent(parsed.username),
-      password: decodeURIComponent(parsed.password),
-      database: parsed.pathname.replace(/^\//, ""),
-    };
-  }
-
-  return {
-    host: process.env.DB_HOST ?? "localhost",
-    port: Number(process.env.DB_PORT ?? 3306),
-    user: process.env.DB_USER ?? "root",
-    password: process.env.DB_PASSWORD ?? "",
-    database: process.env.DB_NAME ?? "shoperp",
-  };
-}
-
 async function run() {
   console.log(`\n📦 Starting seed for ${DEMO_PRODUCTS.length} demo products in ShopERP...`);
-  const connection = await mysql.createConnection(buildDbConfig());
+  const connection = await connect();
 
   try {
     let insertedCount = 0;
     let updatedCount = 0;
 
     for (const p of DEMO_PRODUCTS) {
-      const [existing] = await connection.query<any[]>(
+      const [existing] = await connection.query<RowDataPacket[]>(
         "SELECT id FROM products WHERE sku = ? LIMIT 1",
         [p.sku],
       );

@@ -1,50 +1,43 @@
 import type { NextRequest } from "next/server";
-import { deleteServerSnapshot, getServerSnapshotFile } from "@/lib/server/backup-service";
-import { assertPermission } from "@/lib/server/permissions";
-import { requireUserFromRequest } from "@/lib/server/require-user";
+import { logAudit } from "@/lib/server/audit";
+import {
+  backupDownload,
+  deleteServerSnapshot,
+  readServerSnapshot,
+} from "@/lib/server/backup-service";
+import { requireAdminFromRequest, type SessionUser } from "@/lib/server/require-user";
 import { handleApiError, jsonOk } from "@/lib/server/response";
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ filename: string }> },
-) {
+type Context = { params: Promise<{ filename: string }> };
+
+function record(request: NextRequest, user: SessionUser, action: string, detail: string) {
+  return logAudit(
+    { action, tableName: "all_tables", detail, userId: user.id, userEmail: user.email },
+    request,
+  );
+}
+
+export async function GET(request: NextRequest, context: Context) {
   try {
-    const user = await requireUserFromRequest(request);
-    await assertPermission(user, "backup", "view");
-
+    const user = await requireAdminFromRequest(request);
     const { filename } = await context.params;
-    const payload = await getServerSnapshotFile(filename);
+    const content = await readServerSnapshot(filename);
+    await record(request, user, "Backup Downloaded", `Snapshot ${filename} downloaded`);
 
-    const jsonString = JSON.stringify(payload, null, 2);
-
-    return new Response(jsonString, {
-      status: 200,
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${filename}"`,
-        "Cache-Control": "no-store, no-cache, must-revalidate",
-      },
-    });
+    return backupDownload(content, filename);
   } catch (error) {
     return handleApiError(error);
   }
 }
 
-export async function DELETE(
-  request: NextRequest,
-  context: { params: Promise<{ filename: string }> },
-) {
+export async function DELETE(request: NextRequest, context: Context) {
   try {
-    const user = await requireUserFromRequest(request);
-    await assertPermission(user, "backup", "delete");
-
+    const user = await requireAdminFromRequest(request);
     const { filename } = await context.params;
     await deleteServerSnapshot(filename);
+    await record(request, user, "Backup Deleted", `Snapshot ${filename} deleted`);
 
-    return jsonOk({
-      message: "Snapshot deleted successfully",
-      filename,
-    });
+    return jsonOk({ message: "Snapshot deleted", filename });
   } catch (error) {
     return handleApiError(error);
   }

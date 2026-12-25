@@ -1,7 +1,6 @@
-import "./load-env";
-import mysql from "mysql2/promise";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
+import { connect } from "./db-connection";
 import type { RowDataPacket } from "mysql2/promise";
 
 interface ExistingUserRow extends RowDataPacket {
@@ -9,39 +8,16 @@ interface ExistingUserRow extends RowDataPacket {
   email: string;
 }
 
-function buildDbConfig() {
-  const dbUrl = process.env.DATABASE_URL;
-
-  if (dbUrl) {
-    const parsed = new URL(dbUrl);
-    return {
-      host: parsed.hostname,
-      port: Number(parsed.port || 3306),
-      user: decodeURIComponent(parsed.username),
-      password: decodeURIComponent(parsed.password),
-      database: parsed.pathname.replace(/^\//, ""),
-    };
-  }
-
-  return {
-    host: process.env.DB_HOST ?? "localhost",
-    port: Number(process.env.DB_PORT ?? 3306),
-    user: process.env.DB_USER ?? "root",
-    password: process.env.DB_PASSWORD ?? "",
-    database: process.env.DB_NAME ?? "shoperp",
-  };
-}
-
 async function run() {
-  const email = process.env.SEED_ADMIN_EMAIL ?? "admin@shoperp.local";
+  const email = (process.env.SEED_ADMIN_EMAIL || "admin@shoperp.local").trim().toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD;
-  const name = process.env.SEED_ADMIN_NAME ?? "ShopERP Owner";
+  const name = process.env.SEED_ADMIN_NAME || "ShopERP Owner";
 
   if (!password || password.length < 8) {
     throw new Error("SEED_ADMIN_PASSWORD is required and must be at least 8 characters.");
   }
 
-  const connection = await mysql.createConnection(buildDbConfig());
+  const connection = await connect();
 
   try {
     const [existingRows] = await connection.query<ExistingUserRow[]>(

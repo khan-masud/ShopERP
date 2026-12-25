@@ -1,6 +1,8 @@
+import type { VatMode } from "@/lib/pricing";
+
 export type SiteDateFormat = "DD-MM-YYYY" | "MM-DD-YYYY" | "YYYY-MM-DD";
 
-type RuntimeSiteSettings = {
+export type RuntimeSiteSettings = {
   site_name: string;
   short_name: string;
   tagline: string;
@@ -11,6 +13,10 @@ type RuntimeSiteSettings = {
   address: string | null;
   logo_url: string | null;
   favicon_url: string | null;
+  receipt_footer: string | null;
+  vat_percent: number;
+  vat_mode: VatMode;
+  is_pos_rounding_enabled: boolean;
 };
 
 const defaultRuntimeSiteSettings: RuntimeSiteSettings = {
@@ -24,6 +30,10 @@ const defaultRuntimeSiteSettings: RuntimeSiteSettings = {
   address: null,
   logo_url: null,
   favicon_url: null,
+  receipt_footer: null,
+  vat_percent: 0,
+  vat_mode: "inclusive",
+  is_pos_rounding_enabled: false,
 };
 
 function normalizeRuntimeSiteSettings(value: unknown): RuntimeSiteSettings {
@@ -47,6 +57,10 @@ function normalizeRuntimeSiteSettings(value: unknown): RuntimeSiteSettings {
     address: candidate.address?.trim() || null,
     logo_url: candidate.logo_url?.trim() || null,
     favicon_url: candidate.favicon_url?.trim() || null,
+    receipt_footer: candidate.receipt_footer?.trim() || null,
+    vat_percent: Number(candidate.vat_percent) || 0,
+    vat_mode: candidate.vat_mode === "exclusive" ? "exclusive" : "inclusive",
+    is_pos_rounding_enabled: Boolean(candidate.is_pos_rounding_enabled),
   };
 }
 
@@ -76,6 +90,10 @@ function readRuntimeSettingsFromDataset() {
     address: dataset.shoperpAddress ?? null,
     logo_url: dataset.shoperpLogoUrl ?? null,
     favicon_url: dataset.shoperpFaviconUrl ?? null,
+    receipt_footer: dataset.shoperpReceiptFooter ?? null,
+    vat_percent: Number(dataset.shoperpVatPercent),
+    vat_mode: dataset.shoperpVatMode as VatMode | undefined,
+    is_pos_rounding_enabled: dataset.shoperpPosRounding === "true",
   } satisfies Partial<RuntimeSiteSettings>;
 }
 
@@ -117,7 +135,7 @@ function getDateParts(date: Date, timezone: string) {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   }).formatToParts(date);
 
   const bag = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -131,9 +149,17 @@ function getDateParts(date: Date, timezone: string) {
   };
 }
 
-export function formatTaka(value: number | string) {
+type FormatSettings = Pick<RuntimeSiteSettings, "timezone" | "currency_symbol" | "date_format">;
+
+/**
+ * In the browser the settings come from the page. Code that runs on the server must
+ * pass them in, because there is no page to read them from.
+ */
+export function formatTaka(
+  value: number | string,
+  settings: FormatSettings = getRuntimeSiteSettings(),
+) {
   const numeric = typeof value === "string" ? Number(value) : value;
-  const settings = getRuntimeSiteSettings();
 
   return `${settings.currency_symbol}${new Intl.NumberFormat("en-BD", {
     minimumFractionDigits: 2,
@@ -141,29 +167,44 @@ export function formatTaka(value: number | string) {
   }).format(Number.isFinite(numeric) ? numeric : 0)}`;
 }
 
-export function formatDate(value: string | Date) {
+export function formatDate(
+  value: string | Date,
+  settings: FormatSettings = getRuntimeSiteSettings(),
+) {
+  // A plain calendar date is the same everywhere, so it must not be moved to a time zone.
+  const plainDate = typeof value === "string" ? value.match(/^(\d{4})-(\d{2})-(\d{2})$/) : null;
+  if (plainDate) {
+    return formatByPattern(plainDate[3], plainDate[2], plainDate[1], settings.date_format);
+  }
+
   const date = toDate(value);
   if (!date) {
     return "-";
   }
 
-  const settings = getRuntimeSiteSettings();
   const parts = getDateParts(date, settings.timezone);
-
   return formatByPattern(parts.day, parts.month, parts.year, settings.date_format);
 }
 
-export function formatDateTime(value: string | Date) {
+export function formatDateTime(
+  value: string | Date,
+  settings: FormatSettings = getRuntimeSiteSettings(),
+) {
   const date = toDate(value);
   if (!date) {
     return "-";
   }
 
-  const settings = getRuntimeSiteSettings();
   const parts = getDateParts(date, settings.timezone);
   const dateText = formatByPattern(parts.day, parts.month, parts.year, settings.date_format);
 
   return `${dateText} ${parts.hour}:${parts.minute}`;
+}
+
+/** The calendar date in the shop, as YYYY-MM-DD, whatever the device's clock is set to. */
+export function shopDateKey(date: Date = new Date(), timezone = getRuntimeSiteSettings().timezone) {
+  const parts = getDateParts(date, timezone);
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 declare global {

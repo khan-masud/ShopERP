@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { randomUUID } from "crypto";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { type NextResponse } from "next/server";
 import {
@@ -6,7 +7,7 @@ import {
   REFRESH_COOKIE_NAME,
   type UserRole,
 } from "@/lib/server/constants";
-import { appEnv, assertStrongJwtSecrets, isProduction } from "@/lib/server/env";
+import { appEnv, assertStrongJwtSecrets, useSecureCookies } from "@/lib/server/env";
 
 export interface TokenPayload extends JwtPayload {
   sub: string;
@@ -58,13 +59,15 @@ export function signRefreshToken(payload: TokenPayload) {
   assertStrongJwtSecrets();
   return jwt.sign(payload, appEnv.JWT_REFRESH_SECRET, {
     expiresIn: REFRESH_TTL_SECONDS,
+    // Two tokens signed in the same second must still have different hashes.
+    jwtid: randomUUID(),
   });
 }
 
 export function verifyAccessToken(token: string) {
   try {
     assertStrongJwtSecrets();
-    return jwt.verify(token, appEnv.JWT_ACCESS_SECRET) as TokenPayload;
+    return jwt.verify(token, appEnv.JWT_ACCESS_SECRET, { algorithms: ["HS256"] }) as TokenPayload;
   } catch {
     return null;
   }
@@ -73,7 +76,7 @@ export function verifyAccessToken(token: string) {
 export function verifyRefreshToken(token: string) {
   try {
     assertStrongJwtSecrets();
-    return jwt.verify(token, appEnv.JWT_REFRESH_SECRET) as TokenPayload;
+    return jwt.verify(token, appEnv.JWT_REFRESH_SECRET, { algorithms: ["HS256"] }) as TokenPayload;
   } catch {
     return null;
   }
@@ -88,7 +91,7 @@ export function setAuthCookies(
     name: ACCESS_COOKIE_NAME,
     value: accessToken,
     httpOnly: true,
-    secure: isProduction,
+    secure: useSecureCookies,
     sameSite: "strict",
     path: "/",
     maxAge: ACCESS_TTL_SECONDS,
@@ -98,7 +101,7 @@ export function setAuthCookies(
     name: REFRESH_COOKIE_NAME,
     value: refreshToken,
     httpOnly: true,
-    secure: isProduction,
+    secure: useSecureCookies,
     sameSite: "strict",
     path: "/",
     maxAge: REFRESH_TTL_SECONDS,

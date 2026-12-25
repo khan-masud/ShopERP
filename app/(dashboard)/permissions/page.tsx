@@ -18,8 +18,7 @@ type ModuleKey =
   | "audit"
   | "stock"
   | "users"
-  | "permissions"
-  | "backup";
+  | "permissions";
 
 type PermissionItem = {
   module_key: ModuleKey;
@@ -68,7 +67,6 @@ const moduleLabelMap: Record<ModuleKey, string> = {
   stock: "Inventory & Stock",
   users: "Staff User Management",
   permissions: "Permission Matrix",
-  backup: "Backup & Restore",
 };
 
 const defaultActionSupport: ActionSupportMap = {
@@ -83,7 +81,6 @@ const defaultActionSupport: ActionSupportMap = {
   stock: { can_view: true, can_add: false, can_edit: true, can_delete: false },
   users: { can_view: true, can_add: true, can_edit: true, can_delete: true },
   permissions: { can_view: false, can_add: false, can_edit: false, can_delete: false },
-  backup: { can_view: true, can_add: true, can_edit: true, can_delete: true },
 };
 
 const defaultStaffPermissions: Record<ModuleKey, PermissionItem> = {
@@ -98,7 +95,6 @@ const defaultStaffPermissions: Record<ModuleKey, PermissionItem> = {
   stock: { module_key: "stock", can_view: true, can_add: false, can_edit: true, can_delete: false },
   users: { module_key: "users", can_view: false, can_add: false, can_edit: false, can_delete: false },
   permissions: { module_key: "permissions", can_view: false, can_add: false, can_edit: false, can_delete: false },
-  backup: { module_key: "backup", can_view: false, can_add: false, can_edit: false, can_delete: false },
 };
 
 async function fetchPermissions() {
@@ -121,7 +117,6 @@ function sortPermissions(permissions: PermissionItem[]) {
     "stock",
     "users",
     "permissions",
-    "backup",
   ];
   const orderMap = new Map(sortOrder.map((key, index) => [key, index]));
   return [...permissions].sort((a, b) => (orderMap.get(a.module_key) ?? 999) - (orderMap.get(b.module_key) ?? 999));
@@ -267,7 +262,7 @@ export default function PermissionsPage() {
                 disabled={!hasChanges || saveMutation.isPending}
                 isLoading={saveMutation.isPending}
                 size="sm"
-                className="bg-slate-900 hover:bg-slate-800 text-white font-semibold shadow-xs"
+                className="bg-primary hover:bg-primary-hover text-white font-semibold shadow-xs"
               >
                 <Save size={13} />
                 Save Changes
