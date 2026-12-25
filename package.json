@@ -1,6 +1,27 @@
 {
   "name": "shoperp",
   "version": "0.1.0",
+  "description": "Open-source POS, inventory and customer due (baki) management software for shops in Bangladesh, built with Next.js and MySQL.",
+  "keywords": [
+    "pos",
+    "point-of-sale",
+    "erp",
+    "inventory-management",
+    "retail",
+    "bangladesh",
+    "due-management",
+    "nextjs",
+    "typescript",
+    "mysql"
+  ],
+  "homepage": "https://khan-masud.github.io/ShopERP/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/khan-masud/ShopERP.git"
+  },
+  "bugs": "https://github.com/khan-masud/ShopERP/issues",
+  "author": "Abdullah Al Masud (https://github.com/khan-masud)",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "next dev",

@@ -1,283 +1,234 @@
-<div align="center">
+# ShopERP: open-source POS and inventory software for shops in Bangladesh
 
-# 🛒 ShopERP
+[বাংলায় পড়ুন](README.bn.md) | [Project page](https://khan-masud.github.io/ShopERP/) | [Report an issue](https://github.com/khan-masud/ShopERP/issues)
 
-### Enterprise-Grade Retail Point of Sale (POS), Inventory & Financial ERP System
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)](https://www.typescriptlang.org/)
+[![MySQL 8](https://img.shields.io/badge/MySQL-8.0-4479a1)](https://www.mysql.com/)
 
-[![Next.js](https://img.shields.io/badge/Next.js-15.1.7-black?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
-[![React](https://img.shields.io/badge/React-19.0.0-61dafb?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7.3-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4.17-38bdf8?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![MySQL](https://img.shields.io/badge/MySQL-8.0+-4479a1?style=for-the-badge&logo=mysql&logoColor=white)](https://www.mysql.com/)
-[![Security](https://img.shields.io/badge/Security-AES--256--GCM-emerald?style=for-the-badge&logo=auth0&logoColor=white)](#security-architecture)
-[![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
+**ShopERP is a free, self-hosted point of sale (POS) and ERP system for a single retail shop.** It records sales, tracks stock, keeps each customer's due balance (baki), logs expenses and produces reports. It uses the taka sign (৳), the Asia/Dhaka timezone and DD-MM-YYYY dates by default, and all three can be changed in settings. It is built with Next.js, TypeScript and MySQL and released under the MIT license.
 
-<p align="center">
-  A high-performance, security-first ERP and Point of Sale (POS) application architected for modern retail businesses, grocery chains, supermarkets, and wholesale distributors. Powered by Next.js 15 App Router, React 19, MySQL, and military-grade AES-256-GCM encrypted database backups.
-</p>
+![ShopERP point of sale screen with a product grid, a cart and a due amount in taka](docs/assets/pos.webp)
 
-</div>
+*Screenshots show demo data.*
 
----
+## Contents
 
-## 📑 Table of Contents
+- [What it does](#what-it-does)
+- [Screenshots](#screenshots)
+- [Install](#install)
+- [Current limits](#current-limits)
+- [FAQ](#faq)
+- [Tech stack](#tech-stack)
+- [Security](#security)
+- [Backup and restore](#backup-and-restore)
+- [API endpoints](#api-endpoints)
+- [Project structure](#project-structure)
+- [Contributing](#contributing)
+- [License and author](#license-and-author)
 
-- [Technical Architecture](#-technical-architecture)
-- [Key Features & Capabilities](#-key-features--capabilities)
-- [Technology Stack](#-technology-stack)
-- [Directory Architecture](#-directory-architecture)
-- [Getting Started](#-getting-started)
-  - [Prerequisites](#prerequisites)
-  - [Environment Setup](#environment-setup)
-  - [Database Migration & Seed](#database-migration--seed)
-  - [Development Server](#development-server)
-- [Security Architecture](#-security-architecture)
-- [Backup & Disaster Recovery](#-backup--disaster-recovery)
-- [API Endpoints Overview](#-api-endpoints-overview)
-- [License & Author](#-license--author)
+## What it does
 
----
+| Module | What you can do |
+| :--- | :--- |
+| Point of sale | Search by product name or SKU, filter by category, give a discount, take full, partial or no payment, print a receipt |
+| Customer dues (baki) | Record unpaid amounts against a phone number, collect payments later, apply them to one sale or to the oldest dues first |
+| Stock | Reduce stock automatically on each sale, restock or adjust with a note, see every movement with before and after quantities |
+| Products | Store buy price, sell price, SKU, unit, supplier, minimum stock and expiry date, and list items that expire within 30 days |
+| Sales history | Find any invoice, collect its due, refund some or all items and return them to stock |
+| Expenses | Log rent, electricity, salary, purchase, transport and other costs |
+| Reports | Selling, due, stock, expense, customer and profit reports by date range, exported to Excel (.xlsx) or PDF |
+| Analytics | Daily and monthly charts for sales, profit, dues and expenses, plus product rankings |
+| Staff | Create staff logins, set view, add, edit and delete permission for each module, compare sales by staff member |
+| Audit log | See who changed what, when and from which IP address |
+| Backup | Download an encrypted copy of the database or keep snapshots on the server |
 
-## 🏛️ Technical Architecture
+## Screenshots
 
-ShopERP is engineered for high-throughput transactional consistency, zero memory leaks, and sub-millisecond route resolution. All write operations (Checkout, Refunds, Customer Due Repayments, Inventory Adjustments) are bound within atomic ACID database transactions.
+| Customer dues | Stock ledger |
+| :---: | :---: |
+| ![Customer list with due balances and a form to collect a due payment](docs/assets/customers.webp) | ![Stock levels next to a log of every stock movement](docs/assets/stock.webp) |
+| **Sales history** | **Analytics** |
+| ![Sales list with paid and due invoices and a refund panel](docs/assets/sales.webp) | ![Charts of daily sales and monthly profit](docs/assets/analytics.webp) |
 
-```text
-+-------------------------------------------------------------------------------+
-|                            ShopERP Client (Next.js 15)                        |
-|  [ POS Terminal ]    [ Inventory Ledger ]    [ Customer CRM ]    [ Analytics ]|
-+---------------------------------------+---------------------------------------+
-                                        |
-                                        v
-+-------------------------------------------------------------------------------+
-|                       API Route Handlers & Server Guards                      |
-|   - Server-Side Page Guards (RBAC)        - Idempotency Deduplication Key     |
-|   - HTTP-Only JWT Cookie Rotation         - Input Validation (Zod Schemas)    |
-+---------------------------------------+---------------------------------------+
-                                        |
-                                        v
-+-------------------------------------------------------------------------------+
-|                      Enterprise Database & Storage Engine                     |
-|  +--------------------+   +--------------------+   +-----------------------+  |
-|  | MySQL Database     |   | Immutable Audit Log|   | AES-256-GCM Encrypted |  |
-|  | 17 Relational Tbls |   | Mutation Trail     |   | Backup Snapshot Vault |  |
-|  +--------------------+   +--------------------+   +-----------------------+  |
-+-------------------------------------------------------------------------------+
-```
+## Install
 
----
+You need **Node.js 20.9 or newer** and **MySQL 8.0**.
 
-## 🚀 Key Features & Capabilities
+1. Get the code and install packages.
 
-### ⚡ Lightning-Fast Point of Sale (POS)
-- **Real-Time Barcode & SKU Scanning**: Instant product search with zero debounce latency.
-- **Dynamic Cart Management**: Line-item discounts, custom VAT/tax calculation, and cash/due split billing.
-- **Instant Thermal Invoicing**: Print-ready 80mm/58mm thermal receipts and PDF generation.
-- **Customer Due Tagging**: Seamless checkout debt tagging linked to customer CRM profiles.
+   ```bash
+   git clone https://github.com/khan-masud/ShopERP.git
+   cd ShopERP
+   npm install
+   ```
 
-### 📦 Live Inventory & Stock Movement Ledger
-- **Automated Stock Tracking**: Real-time decrement on checkout and increment on product returns/restocks.
-- **Restock & Audit Logs**: Detailed change-reason tracking (Restock, Damage Adjustment, Customer Return).
-- **Low Stock & Expiry Alerts**: Visual warning badges and threshold monitoring.
+2. Create an empty database in MySQL.
 
-### 👥 Customer CRM & Due Recovery Ledger
-- **Customer Profiles & History**: Comprehensive customer purchase timelines and debt records.
-- **1-Click Due Repayment**: Instant payment logging with automatic customer balance updates.
-- **Customer Segmentation**: Categorize customers into *Regular*, *VIP*, or *Wholesale* tiers.
+   ```sql
+   CREATE DATABASE shoperp CHARACTER SET utf8mb4;
+   ```
 
-### 📊 Business Analytics & Executive Reports
-- **Real-Time Profitability**: Gross profit, net margins, sales momentum, and expense distribution.
-- **Export Engine**: Export detailed financial summaries to **Excel (.xlsx)**, **PDF**, or raw CSV.
-- **Trend Grouping**: Granular aggregation by Day, Week, Month, or Custom Date Ranges.
+3. Create a file named `.env.local` in the project folder. Use your own values for the passwords and secrets.
 
-### 🛡️ Role-Based Access Control (RBAC Matrix)
-- **Granular Permission Controls**: Independent `View`, `Add`, `Edit`, and `Delete` permissions per module.
-- **Server-Side Route Security**: Instant redirect for unauthorized page views.
-- **API Guarding**: Every backend endpoint verifies module permissions via `assertPermission`.
+   ```env
+   APP_URL=http://localhost:3000
+   NEXT_PUBLIC_BASE_URL=http://localhost:3000
 
-### 🔒 Military-Grade Encrypted Backup & Restore
-- **1-Click Full Export**: Full database snapshots encrypted with **AES-256-GCM** and **SHA-256 Checksums**.
-- **Automated Safety Snapshot**: Automatic pre-restore snapshot captured before any rollback.
-- **1-Click Rollback**: Instant server snapshot restoration with ACID database transaction safety.
+   DB_HOST=localhost
+   DB_PORT=3306
+   DB_USER=root
+   DB_PASSWORD=your_mysql_password
+   DB_NAME=shoperp
 
----
+   # Two different random strings, at least 32 characters each
+   JWT_ACCESS_SECRET=
+   JWT_REFRESH_SECRET=
 
-## 💻 Technology Stack
+   # The first admin account
+   SEED_ADMIN_NAME=Shop Owner
+   SEED_ADMIN_EMAIL=you@example.com
+   SEED_ADMIN_PASSWORD=choose_a_long_password
+   ```
 
-| Layer | Technology | Description |
+   Run this twice to generate the two secrets:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+
+4. Create the tables and the admin account.
+
+   ```bash
+   npm run db:apply
+   npm run db:seed
+   ```
+
+5. Optional: add 30 sample products.
+
+   ```bash
+   npm run db:demo-products
+   ```
+
+6. Start the app, open <http://localhost:3000> and sign in with the admin email and password you chose.
+
+   ```bash
+   npm run dev
+   ```
+
+For a production build, run `npm run build` and then `npm start`. The database must be running during the build.
+
+`npm run db:apply` resets staff permissions to their defaults, so check the permissions page if you run it again on an existing shop.
+
+## Current limits
+
+Version 1.0.0 does not include the following. Check this list before you choose ShopERP for your shop.
+
+- One shop only. There is no multi-branch or multi-warehouse support.
+- No VAT or tax calculation.
+- No bKash, Nagad or card integration. You type in the amount received.
+- No offline mode. The browser must be able to reach the server, though the server can be a computer inside your shop.
+- Every sale needs a customer phone number.
+- Whole-number quantities only, so loose goods sold as 0.5 kg need a workaround such as selling in grams.
+- The interface is in English.
+- Gross profit is calculated before sale discounts are taken off.
+- Saving data currently works only when you open the app at `localhost`. Other addresses are rejected by the request origin check.
+
+## FAQ
+
+### Is ShopERP free?
+
+Yes. ShopERP is released under the MIT license, so you can use, change and sell it, including for commercial work, as long as you keep the license notice. You pay only for your own computer or hosting.
+
+### Can ShopERP replace a baki khata (due ledger)?
+
+It covers the same job. Each due is stored against the customer's phone number, linked to the sale it came from. When the customer pays, ShopERP reduces the balance and keeps the payment in their history.
+
+### Does ShopERP work with a barcode scanner?
+
+Only partly. A scanner that types like a keyboard can fill the search box, so it finds a product whose SKU matches the barcode. You still click the product to add it to the cart.
+
+### Can it print receipts?
+
+Yes. After a sale, ShopERP opens the browser's print dialog with a narrow receipt that shows your shop name, phone and address. It prints to any printer your computer already uses.
+
+### Does it need the internet?
+
+Not for daily use if the server and MySQL run on a computer in your shop. You need the internet to install it, and the production build downloads fonts.
+
+### Which kinds of shop does it suit?
+
+Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack. The built-in product categories are Food, Beverages, Cleaning, Personal Care, Snacks, Household and Other.
+
+## Tech stack
+
+| Layer | Technology |
+| :--- | :--- |
+| App | Next.js 16 (App Router), React 19, TypeScript 5 |
+| Styling | Tailwind CSS 4 |
+| Data | MySQL 8.0 through `mysql2` |
+| Client data | TanStack Query 5, React Hook Form |
+| Validation | Zod 4 |
+| Sign-in | JSON Web Tokens in HTTP-only cookies, passwords hashed with bcrypt |
+| Charts and export | Recharts, SheetJS (`xlsx`), jsPDF |
+
+## Security
+
+- Sign-in tokens are kept in `httpOnly`, `SameSite=Strict` cookies and marked `Secure` in production.
+- The API checks the signed-in user on every request, and the relevant module permission or admin role where one applies.
+- Sales, refunds and due payments run inside database transactions.
+- A session lasts 30 minutes by default. Change it with `ACCESS_TOKEN_TTL`.
+
+Found a security problem? Please contact the author privately instead of opening a public issue.
+
+## Backup and restore
+
+Backups contain every table and are encrypted with AES-256-GCM. Without a password of your own, the key comes from your two JWT secrets, so **keep a copy of those secrets**: a backup cannot be opened after they change.
+
+Restoring replaces the current data. Try a restore on a separate database first, and download a fresh backup before you restore on your live shop.
+
+## API endpoints
+
+All endpoints return JSON and, apart from login and token refresh, need a signed-in user.
+
+| Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
-| **Frontend Framework** | [Next.js 15](https://nextjs.org/) | App Router, Server Components & React 19 |
-| **Language** | [TypeScript 5](https://www.typescriptlang.org/) | Strict Type Safety & Compile-time validation |
-| **Styling** | [TailwindCSS 3](https://tailwindcss.com/) | Custom Enterprise Design System |
-| **State Management** | [TanStack React Query](https://tanstack.com/query) + [Zustand](https://zustand-demo.pmnd.rs/) | Server Cache Invalidation & Client State |
-| **Database** | [MySQL 8.0+](https://www.mysql.com/) / MariaDB | Relational Database with Foreign Key Constraints |
-| **Database Driver** | [mysql2](https://github.com/sidorares/node-mysql2) | High-performance pooled connection driver |
-| **Authentication** | [Jose](https://github.com/panva/jose) | JWT Access & Refresh Token Rotation |
-| **Encryption** | Node.js Crypto (`aes-256-gcm`) | Cryptographic Key Derivation via `scrypt` |
-| **Validation** | [Zod 3](https://zod.dev/) | Schema Validation on all API boundaries |
-| **Icons** | [Lucide React](https://lucide.dev/) | Modern Feather-style SVG Icon Set |
+| `POST` | `/api/auth/login` | Sign in |
+| `GET` | `/api/products` | List and search products |
+| `POST` | `/api/sales/checkout` | Create a sale |
+| `POST` | `/api/sales/[saleId]/refund` | Refund items from a sale |
+| `POST` | `/api/sales/[saleId]/due-payment` | Collect the due on one sale |
+| `POST` | `/api/customers/phone/[phone]/due-payment` | Collect a customer's due |
+| `POST` | `/api/stock` | Restock or adjust a product |
+| `GET` | `/api/reports/range` | Totals and trends for a date range |
 
----
-
-## 📂 Directory Architecture
+## Project structure
 
 ```text
-shoperp/
-├── app/
-│   ├── (auth)/
-│   │   └── login/                 # Authentication & Session Login Page
-│   ├── (dashboard)/
-│   │   ├── dashboard/             # Executive Overview Dashboard
-│   │   ├── pos/                   # Point of Sale Terminal
-│   │   ├── products/              # Product Catalog Management
-│   │   ├── stock/                 # Inventory & Stock Movement Ledger
-│   │   ├── customers/             # Customer CRM & Due Debt Ledger
-│   │   ├── sales/                 # Invoices & Transaction History
-│   │   ├── expenses/              # Expense Tracker & Ledger
-│   │   ├── reports/               # Financial Reports & Data Exports
-│   │   ├── analytics/             # Business Performance Intelligence
-│   │   ├── backup/                # AES-256-GCM Encrypted Backup & Restore
-│   │   ├── audit/                 # Security Mutation Audit Trail
-│   │   ├── permissions/           # Role-Based Permission Matrix (RBAC)
-│   │   ├── users/                 # Staff User Accounts
-│   │   ├── staff-summary/         # Staff Performance Summary
-│   │   └── settings/              # Shop Branding & Currency Settings
-│   └── api/                       # Secured REST API Endpoints
-├── components/
-│   ├── common/                    # AppVersion, Badges, Brand Components
-│   ├── layout/                    # Sidebar, Topbar, DashboardShell
-│   └── ui/                        # Button, Card, Modal, StatCard, Badge
-├── database/
-│   ├── migrations/                # MySQL Schema Definitions (001_init.sql)
-│   └── seed.sql                   # Database Seeder Scripts
-├── lib/
-│   ├── server/                    # DB Pool, Auth, Permissions, Backup Engine
-│   ├── utils.ts                   # Formatting & Utility Functions
-│   └── version.ts                 # Centralized Version Configuration
-├── storage/
-│   └── backups/                   # Encrypted .shoperp Snapshot Storage
-└── package.json                   # Project Manifest & Scripts
+app/(auth)/login     Sign-in page
+app/(dashboard)/     POS, products, stock, customers, sales, reports and admin pages
+app/api/             API routes
+components/          Shared interface components
+database/migrations/ MySQL schema (17 tables)
+docs/                Project page and screenshots
+lib/server/          Database, sign-in, permissions and backup code
+scripts/             Schema, admin and demo product scripts
+tests/smoke/         API smoke tests
 ```
 
----
+## Contributing
 
-## 🏁 Getting Started
-
-### Prerequisites
-
-- **Node.js**: `v20.x` or `v22.x` (LTS recommended)
-- **MySQL**: `v8.0+` or **MariaDB** `v10.5+`
-- **Package Manager**: `npm`, `pnpm`, or `yarn`
-
-### Environment Setup
-
-Clone the repository and copy the environment template:
+Bug reports and pull requests are welcome in English or Bangla. Before you open a pull request, run:
 
 ```bash
-git clone https://github.com/khan-masud/ShopERP.git
-cd ShopERP
-cp .env.example .env.local
+npx tsc --noEmit
 ```
-
-Configure your `.env.local` with your MySQL credentials and JWT secrets:
-
-```env
-NODE_ENV=development
-APP_URL=http://localhost:3000
-
-# Database Configuration
-DB_HOST=localhost
-DB_PORT=3306
-DB_USER=root
-DB_PASSWORD=your_password
-DB_NAME=shoperp
-
-# Connection Pool Settings
-DB_POOL_LIMIT=10
-DB_CONNECT_TIMEOUT_MS=10000
-
-# JWT Security Secrets (Use min 32 characters in production)
-JWT_ACCESS_SECRET=your-secure-access-token-secret-key-32-chars
-JWT_REFRESH_SECRET=your-secure-refresh-token-secret-key-32-chars
-ACCESS_TOKEN_TTL=30m
-REFRESH_TOKEN_TTL=7d
-```
-
-### Database Migration & Seed
-
-Run the database setup script to create all 17 tables and seed the default admin account:
 
 ```bash
-# 1. Install dependencies
-npm install
-
-# 2. Apply MySQL Schema
-npm run db:apply
-
-# 3. Seed Default Administrator & Initial Roles
-npm run db:seed
-
-# 4. (Optional) Seed 30 Realistic Demo Products across all categories
-npm run db:demo-products
+npm run lint
 ```
 
-### Development Server
+## License and author
 
-Start the local Next.js development server:
-
-```bash
-npm run dev
-```
-
-Visit **[http://localhost:3000](http://localhost:3000)** in your browser.
-
-- **Default Admin Email**: `admin@shop.com`
-- **Default Admin Password**: `Admin123456!`
-
----
-
-## 🛡️ Security Architecture
-
-ShopERP is designed adhering to zero-trust principles:
-
-- **HTTP-Only Cookies**: JWT tokens are stored exclusively in secure, `httpOnly`, `SameSite=Strict` cookies.
-- **Refresh Token Rotation**: Each refresh token is hashed via `SHA-256` and stored in the database. Token reuse triggers instant revocation of all active sessions.
-- **Brute-Force Protection**: IP-based and account-based rate limiting with automatic cooldown periods.
-- **Idempotency Protection**: Financial mutations accept an `idempotency-key` to prevent accidental double charges.
-- **Immutable Audit Logging**: Every `CREATE`, `UPDATE`, and `DELETE` operation records the actor ID, IP address, timestamp, and mutation diff.
-
----
-
-## 🔐 Backup & Disaster Recovery
-
-ShopERP includes a built-in cryptographic disaster recovery vault:
-
-- **Algorithm**: `AES-256-GCM` with `scrypt` key derivation.
-- **Tamper Verification**: SHA-256 hash payload verification before decompression.
-- **Safety Barrier**: Automatic pre-restore snapshot (`shoperp_backup_...shoperp`) created before any table modification.
-- **Restore Guard**: Irreversible rollback confirmation modal requiring explicit typed verification.
-
----
-
-## 🔌 API Endpoints Overview
-
-| Method | Endpoint | Description | Permission |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/login` | Authenticate user & issue JWT cookies | Public |
-| `POST` | `/api/auth/logout` | Revoke session tokens & clear cookies | Authenticated |
-| `GET` | `/api/pos/products` | Retrieve active products with live inventory | `sales:view` |
-| `POST` | `/api/sales/checkout` | Process order, decrement stock & issue receipt | `sales:add` |
-| `POST` | `/api/sales/[id]/refund` | Process return and increment inventory | `sales:edit` |
-| `POST` | `/api/customers/due-payment` | Log debt collection & update balance | `customers:edit` |
-| `GET` | `/api/reports/overview` | Generate executive financial summary | `reports:view` |
-| `GET` | `/api/backup/export` | Download AES-256 encrypted database backup | `backup:add` |
-| `POST` | `/api/backup/restore` | Restore database from archive or snapshot | `backup:edit` |
-| `PUT` | `/api/permissions` | Update staff role permission matrix | Admin Only |
-
----
-
-## 📄 License & Author
-
-Developed with ❤️ by **[Abdullah Al Masud](https://github.com/khan-masud)**.
-
-This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
+ShopERP is available under the [MIT license](LICENSE). It is developed by [Abdullah Al Masud](https://github.com/khan-masud).

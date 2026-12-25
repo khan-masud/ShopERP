@@ -3,7 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { logAudit } from "@/lib/server/audit";
-import { dbQuery, withTransaction } from "@/lib/server/db";
+import { dbQuery, withTransaction, type DbRow } from "@/lib/server/db";
 import { appEnv } from "@/lib/server/env";
 import { ApiError } from "@/lib/server/errors";
 import type { SessionUser } from "@/lib/server/require-user";
@@ -221,7 +221,7 @@ export async function generateBackupPayload(user?: SessionUser): Promise<BackupP
 
   for (const tableName of BACKUP_TABLES_ORDER) {
     try {
-      const rows = await dbQuery<Record<string, unknown>[]>(`SELECT * FROM \`${tableName}\``);
+      const rows = await dbQuery<DbRow[]>(`SELECT * FROM \`${tableName}\``);
       tables[tableName] = rows;
       tableStats[tableName] = rows.length;
       totalRecords += rows.length;
@@ -400,7 +400,7 @@ export function validateBackupPayload(payload: unknown): BackupPayload {
 
 const ISO_DATETIME_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i;
 
-function formatValueForSql(val: unknown): unknown {
+function formatValueForSql(val: unknown): string | number | null {
   if (val === undefined || val === null) return null;
   if (typeof val === "boolean") return val ? 1 : 0;
   if (typeof val === "string") {
@@ -416,8 +416,11 @@ function formatValueForSql(val: unknown): unknown {
         return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
       }
     }
+    return val;
   }
-  return val;
+  if (typeof val === "number") return val;
+  // Backup payloads are parsed JSON, so anything left is an object or array.
+  return JSON.stringify(val);
 }
 
 export async function restoreDatabase(

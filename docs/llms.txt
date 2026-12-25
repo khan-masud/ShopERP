@@ -1,0 +1,59 @@
+# ShopERP
+
+> ShopERP is a free, open-source point of sale and ERP system for a single retail shop. It records sales, tracks stock, keeps every customer's due balance (baki), logs expenses and produces reports in taka. Self-hosted, MIT licensed, built with Next.js and MySQL.
+
+Version 1.0.0. Author: Abdullah Al Masud. The interface is in English. Requires Node.js 20.9 or newer and MySQL 8.0.
+
+## Features
+
+- Today's sales: Pick products by name or SKU, take full, partial or no payment, and print a receipt. Each sale gets an invoice number you can look up later.
+- Baki: Unpaid amounts are saved against the customer's phone number. When they pay, apply the money to one sale or to the oldest dues first.
+- Stock coming in and going out: Each sale reduces stock. Restocks and corrections are saved with a note, and products at or below their minimum are marked.
+- Returned goods: Refund some or all of a sale. The items go back into stock and the customer's due is adjusted.
+- Rent, bills and salaries: Log expenses by category and date, then see them beside sales.
+- Month-end totals: Get selling, due, stock, expense, customer and profit reports for any dates, and save them as Excel or PDF files.
+- Who did what: Give each staff member a login, choose what staff can see and change, and check the audit log.
+
+## Not supported in version 1.0.0
+
+- More than one branch or warehouse
+- VAT or tax
+- Direct bKash, Nagad or card payments
+- Work offline without a connection to its server
+- Sales without a customer phone number
+- Fractional quantities such as 0.5 kg
+- A Bangla interface (the screens are in English)
+- Take sale discounts off the gross profit figure
+- Save data when opened from an address other than localhost
+
+## Questions
+
+### Is ShopERP free?
+
+Yes. It is released under the MIT license, so you can use and change it for free, including in a business. You pay only for your own computer or hosting.
+
+### Can it replace my baki khata?
+
+It covers the same job. Each due is linked to the customer's phone number and to the sale it came from. Payments reduce the balance and stay in the customer's history.
+
+### Does it work with a barcode scanner?
+
+Only partly. A scanner that types like a keyboard can fill the search box and find a product whose SKU matches the barcode. You still click the product to add it to the cart.
+
+### Does it need the internet?
+
+Not for daily use if ShopERP and MySQL run on a computer in your shop. You need the internet to install it.
+
+### Which shops does it suit?
+
+Grocery, super shop, stationery, cosmetics and similar shops that sell by piece or pack.
+
+### What is it built with?
+
+Next.js 16, React 19, TypeScript, Tailwind CSS and MySQL 8.0.
+
+## Links
+
+- [Source code](https://github.com/khan-masud/ShopERP): GitHub repository
+- [README](https://raw.githubusercontent.com/khan-masud/ShopERP/master/README.md): install steps, limits and API endpoints
+- [Bangla page](https://khan-masud.github.io/ShopERP/bn/): the same information in Bangla
